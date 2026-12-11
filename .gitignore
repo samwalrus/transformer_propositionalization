@@ -14,6 +14,7 @@ venv/
 
 # Generated data, checkpoints, and experiment artifacts
 data/generated/
+data/classic/
 data/raw/
 outputs/
 results/

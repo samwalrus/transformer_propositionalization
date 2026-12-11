@@ -21,6 +21,9 @@ transformer_propositionalization/
 │   ├── data/
 │   │   ├── schema.py            # Canonical multi-table relational dataset representation
 │   │   ├── witemizer.py         # Atomic entity-indexed witems + R_ij edge bias + Wordification
+│   │   ├── classic/
+│   │   │   ├── preprocessing.py # RDM CSV parser, MySQL dump parser, quantile discretizer
+│   │   │   └── loaders.py       # Trains, Mutagenesis 188, Mutagenesis 42, Carcinogenesis (PTE)
 │   │   └── synthetic/
 │   │       ├── coreference.py   # Sim 3: Co-reference binding ("mother who is a doctor", d=1..3)
 │   │       ├── crosscutting.py  # Sim 1: Cross-cutting zoo (nuisance-orthogonal subgroup)
@@ -30,10 +33,11 @@ transformer_propositionalization/
 │       └── subgroup.py          # WRAcc, AUROC, NMI, Jaccard, Rule F1, leakage checks
 ├── scripts/
 │   ├── generate_synthetic.py    # Generate all synthetic benchmark datasets + serialized caches
+│   ├── prepare_classic.py       # Download, convert & serialize classic ILP/relational datasets
 │   └── verify_benchmarks.py     # Falsifiable guardrail & zero-marginal-leakage verification
 ├── tests/                       # Unit & statistical property tests
 ├── configs/                     # Experiment & Falcon HPC Slurm configs (upcoming)
-├── data/                        # Generated datasets (gitignored)
+├── data/                        # Generated & downloaded datasets (gitignored)
 └── paper/                       # Manuscript drafts & figures (upcoming)
 ```
 
@@ -49,6 +53,12 @@ Run the guardrail and statistical leakage verification suite:
 
 ```bash
 PYTHONPATH=src python3 scripts/verify_benchmarks.py --data-dir data/generated
+```
+
+Download, convert, and serialize the classic relational benchmarks (`trains`, `mutagenesis_188`, `mutagenesis_42`, `carcinogenesis`) into `data/classic/`:
+
+```bash
+PYTHONPATH=src python3 scripts/prepare_classic.py --raw-dir data/raw/classic --output-dir data/classic
 ```
 
 Run unit tests:
