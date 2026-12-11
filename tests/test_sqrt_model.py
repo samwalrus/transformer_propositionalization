@@ -283,3 +283,20 @@ def test_planted_k_benchmark_regimes() -> None:
             assert ds.tables["target"]["is_subgroup"].sum() == 0
         else:
             assert ds.tables["target"]["is_subgroup"].sum() > 0
+
+
+def test_nuisance_orth_shift_invariant_in_logits() -> None:
+    """Shift-invariant logit orthogonality must exert zero gradient on an additive slot_bias."""
+    from sqrt_sd.models.losses import nuisance_conditioned_loss
+
+    torch.manual_seed(0)
+    raw = torch.randn(64, 1)
+    bias = torch.tensor([0.0], requires_grad=True)
+    logits = raw + bias
+    s = torch.sigmoid(logits)
+    z = torch.randn(64, 3)
+    r = torch.randn(64)
+    _, _, orth = nuisance_conditioned_loss(s, r, z, orth_weight=0.1, logits=logits)
+    orth.backward()
+    assert bias.grad is not None
+    assert abs(float(bias.grad.item())) < 1e-6

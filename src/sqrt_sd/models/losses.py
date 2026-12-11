@@ -139,11 +139,14 @@ def nuisance_conditioned_loss(
     y_residual: torch.Tensor,
     nuisance: torch.Tensor,
     orth_weight: float = 0.25,
+    logits: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Cross-cutting subgroup discovery objective conditioned on known nuisance covariates Z.
 
     Maximizes residualized WRAcc using `y_residual = y - M_0(y | Z)` while penalizing
-    squared Pearson correlation between soft subgroup membership s_k(x) and every column of Z.
+    squared Pearson correlation between the shift-invariant subgroup score (pre-sigmoid
+    `logits` when provided) and every column of Z. Computing orthogonality on shift-invariant
+    logits prevents the penalty from pushing `slot_bias -> ±inf` to collapse `s_k` to 0 or 1.
     Returns (total_loss, resid_wracc_term, orth_penalty_term).
     """
     r = y_residual.to(memberships.dtype).unsqueeze(-1)  # (B, 1)
@@ -151,11 +154,12 @@ def nuisance_conditioned_loss(
     r_centered = r - r.mean(dim=0, keepdim=True)
     resid_wracc = (memberships * r_centered).mean(dim=0).mean()
 
-    # Squared Pearson correlation between each slot s_k (B, K) and each nuisance Z_j (B, d_Z)
+    # Squared Pearson correlation between shift-invariant subgroup score (B, K) and each Z_j (B, d_Z)
     z = nuisance.to(memberships.dtype)
     if z.ndim == 1:
         z = z.unsqueeze(-1)
-    s_c = memberships - memberships.mean(dim=0, keepdim=True)
+    score_for_orth = logits if logits is not None else memberships
+    s_c = score_for_orth - score_for_orth.mean(dim=0, keepdim=True)
     z_c = z - z.mean(dim=0, keepdim=True)
     s_std = torch.sqrt((s_c * s_c).mean(dim=0, keepdim=True) + 1e-6)  # (1, K)
     z_std = torch.sqrt((z_c * z_c).mean(dim=0, keepdim=True) + 1e-6)  # (1, d_Z)

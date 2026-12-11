@@ -61,6 +61,8 @@ class TrainConfig:
     device: str = "cpu"
     patience: int = 25
     sparse_warmup_epochs: int = 12  # Smooth softmax cross-attn warmup before snapping to sparse Entmax/Sparsemax
+    use_cosine_lr: bool = False     # Optional cosine LR decay (disabled by default to avoid choking saddle escapes)
+    num_restarts: int = 1           # Optional validation-selected restarts (strictly no test peeking)
 
 
 def select_device(requested: str = "auto") -> torch.device:
@@ -217,6 +219,32 @@ def train_and_evaluate_sqrt(
     prune_rules: bool = True,
 ) -> Dict[str, object]:
     """Train SQRT end-to-end on train_idx, select best epoch on val_idx, and evaluate on test_idx."""
+    if train_cfg.num_restarts > 1:
+        best_run: Optional[Dict[str, object]] = None
+        best_v = -1e18
+        for r_idx in range(train_cfg.num_restarts):
+            sub_cfg = copy.deepcopy(train_cfg)
+            sub_cfg.num_restarts = 1
+            sub_cfg.seed = train_cfg.seed + 1009 * r_idx
+            run = train_and_evaluate_sqrt(
+                dataset=dataset,
+                model_cfg=model_cfg,
+                train_cfg=sub_cfg,
+                train_idx=train_idx,
+                val_idx=val_idx,
+                test_idx=test_idx,
+                true_witems=true_witems,
+                sample_weights=sample_weights,
+                prev_vocab_profiles=prev_vocab_profiles,
+                prune_rules=prune_rules,
+            )
+            v_sc = float(run.get("best_val_score", -1e18))
+            if v_sc > best_v:
+                best_v = v_sc
+                best_run = run
+        assert best_run is not None
+        return best_run
+
     torch.manual_seed(train_cfg.seed)
     np.random.seed(train_cfg.seed)
     device = select_device(train_cfg.device)
@@ -226,6 +254,15 @@ def train_and_evaluate_sqrt(
         model.parameters(),
         lr=train_cfg.lr,
         weight_decay=train_cfg.weight_decay,
+    )
+    scheduler = (
+        torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer,
+            T_max=max(1, train_cfg.epochs),
+            eta_min=train_cfg.lr * 0.05,
+        )
+        if train_cfg.use_cosine_lr
+        else None
     )
 
     # Fit nuisance baseline strictly on train split if objective uses nuisance residualization
@@ -322,6 +359,7 @@ def train_and_evaluate_sqrt(
                     tr_tensors["y_resid"][b_t],
                     tr_tensors["nuisance"][b_t],
                     orth_weight=train_cfg.orth_weight,
+                    logits=out.logits,
                 )
             elif train_cfg.objective == "emm":
                 y_target = tr_tensors["y_resid"][b_t] if "y_resid" in tr_tensors else tr_tensors["y"][b_t]
@@ -369,6 +407,9 @@ def train_and_evaluate_sqrt(
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
             optimizer.step()
+
+        if scheduler is not None:
+            scheduler.step()
 
         # Validation evaluation
         val_preds = predict_sqrt(
@@ -612,7 +653,7 @@ def train_and_evaluate_sqrt(
         metrics["rule_recall"] = rf1["recall"]
         metrics["rule_f1"] = rf1["f1"]
 
-    return {"model": model, "metrics": metrics, "rules": rules}
+    return {"model": model, "metrics": metrics, "rules": rules, "best_val_score": float(best_val_score)}
 
 
 def train_dssd_subgroup_set(
