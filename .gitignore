@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.eggs/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Generated data, checkpoints, and experiment artifacts
+data/generated/
+data/raw/
+outputs/
+results/
+checkpoints/
+logs/
+*.pt
+*.pth
+*.ckpt
+*.npz
+*.parquet
+*.h5
+*.hdf5
+
+# HPC / Slurm
+slurm-*.out
+slurm-*.err
+
+# Notebooks & OS
+.ipynb_checkpoints/
+.DS_Store
+.env
