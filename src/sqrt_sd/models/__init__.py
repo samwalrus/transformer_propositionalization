@@ -10,11 +10,17 @@ from sqrt_sd.models.losses import (
     slot_diversity_loss,
     wracc_loss,
 )
+from sqrt_sd.models.mdl import (
+    MDLScore,
+    compute_subgroup_list_mdl,
+    evaluate_mdl_addition,
+)
 from sqrt_sd.models.rule_extraction import (
     ExtractedRule,
     RelationalClause,
     evaluate_relational_clause,
     extract_subgroup_rules,
+    prune_relational_clause,
 )
 from sqrt_sd.models.sparse_attn import entmax15, masked_sparse_normalize, sparsemax
 from sqrt_sd.models.sqrt import SQRTConfig, SQRTModel, SQRTOutput
@@ -26,7 +32,11 @@ __all__ = [
     "ExtractedRule",
     "RelationalClause",
     "evaluate_relational_clause",
+    "prune_relational_clause",
     "extract_subgroup_rules",
+    "MDLScore",
+    "compute_subgroup_list_mdl",
+    "evaluate_mdl_addition",
     "sparsemax",
     "entmax15",
     "masked_sparse_normalize",

@@ -6,7 +6,11 @@ import numpy as np
 import pytest
 import torch
 
-from sqrt_sd.data.synthetic import generate_coreference_benchmark, generate_multisubtype_benchmark
+from sqrt_sd.data.synthetic import (
+    generate_coreference_benchmark,
+    generate_multisubtype_benchmark,
+    generate_planted_k_benchmark,
+)
 from sqrt_sd.data.witemizer import (
     EDGE_FK_PARENT_TO_CHILD,
     serialize_relational_dataset,
@@ -20,6 +24,7 @@ from sqrt_sd.models.losses import (
     slot_diversity_loss,
     wracc_loss,
 )
+from sqrt_sd.models.mdl import compute_subgroup_list_mdl, evaluate_mdl_addition
 from sqrt_sd.models.rule_extraction import (
     RelationalClause,
     evaluate_relational_clause,
@@ -228,3 +233,53 @@ def test_multisubtype_zero_unigram_leakage() -> None:
         "relatives__occupation__pilot",
     ):
         assert np.all(X[:, vocab_no_pad.index(w)] == 1.0)
+
+
+def test_mdl_accepts_signal_rejects_noise_and_duplicates() -> None:
+    """MDL must accept genuine subgroups, reject random noise, and reject duplicate rules."""
+    rng = np.random.default_rng(0)
+    n = 1000
+    true_mask = np.zeros(n, dtype=bool)
+    true_mask[:200] = True
+    y = np.zeros(n, dtype=int)
+    y[:190] = 1  # strong true subgroup (95% pos vs ~1% background)
+    y[200:210] = 1
+
+    clause = RelationalClause(
+        variables=["r1"],
+        var_tables={"r1": "relatives"},
+        atom_literals=[
+            ("r1", "relatives", "role", "mother", "relatives__role__mother"),
+            ("r1", "relatives", "occupation", "doctor", "relatives__occupation__doctor"),
+        ],
+    )
+    # 1. Real subgroup must yield large positive compression gain
+    acc, gain, mdl_after = evaluate_mdl_addition([], [], clause, true_mask, y, vocab_size=50)
+    assert acc is True
+    assert gain > 200.0
+    assert mdl_after.num_rules == 1
+
+    # 2. Exact duplicate rule covers 0 new examples -> must be rejected!
+    acc_dup, gain_dup, _ = evaluate_mdl_addition(
+        [clause], [true_mask], clause, true_mask, y, vocab_size=50
+    )
+    assert acc_dup is False
+    assert gain_dup <= 0.0
+
+    # 3. Random noise mask on pure-noise y -> must be rejected!
+    y_noise = (rng.random(n) < 0.25).astype(int)
+    rand_mask = rng.random(n) < 0.20
+    acc_noise, gain_noise, _ = evaluate_mdl_addition([], [], clause, rand_mask, y_noise, vocab_size=50)
+    assert acc_noise is False
+    assert gain_noise <= 0.0
+
+
+def test_planted_k_benchmark_regimes() -> None:
+    for k in (0, 1, 2, 3):
+        ds = generate_planted_k_benchmark(k_true=k, n_entities=200, seed=10 + k)
+        assert ds.schema.ground_truth["k_true"] == k
+        assert len(ds.schema.ground_truth["planted_rules"]) == k
+        if k == 0:
+            assert ds.tables["target"]["is_subgroup"].sum() == 0
+        else:
+            assert ds.tables["target"]["is_subgroup"].sum() > 0

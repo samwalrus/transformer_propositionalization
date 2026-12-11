@@ -395,6 +395,243 @@ def prune_relational_clause(
     return current
 
 
+def _extract_witness_lgg_clause(
+    vocab: Sequence[str],
+    token_ids: np.ndarray,
+    entity_ids: np.ndarray,
+    attention_mask: np.ndarray,
+    rollout_k: np.ndarray,
+    edge_matrix: np.ndarray,
+    act_indices: np.ndarray,
+    inact_indices: np.ndarray,
+    cross_k: Optional[np.ndarray] = None,
+    y_train: Optional[np.ndarray] = None,
+    sample_weights: Optional[np.ndarray] = None,
+    min_support: float = 0.65,
+    max_chain_hops: int = 3,
+    max_literals_per_var: int = 4,
+) -> Optional[RelationalClause]:
+    """Neural Skolem Witness + Mode-Anchored Soft LGG (Least General Generalization) extractor.
+
+    For each activating instance x_i:
+      1. Identify the primary witness entity e_0* = argmax_e sum_{p in e} cross_attn[p]
+         (using sparse Entmax cross-attention so distractor rows with zero cross-attention
+         never win, falling back to rollout when cross_k is None).
+      2. Expand greedily along highest-rollout FK-linked neighbor entities e_1*, e_2*, ...
+      3. Anchor on enriched mode witems on e_0* (handling disjunctive neural slots cleanly)
+         and take the high-support intersection (soft Plotkin LGG) along the witness chain.
+    """
+    if len(act_indices) == 0:
+        return None
+
+    witness_weights = cross_k if cross_k is not None else rollout_k
+    witness_chains: List[List[Tuple[int, str, List[str]]]] = []
+    hop_edge_counts: List[Dict[int, int]] = [defaultdict(int) for _ in range(max_chain_hops)]
+    hop_table_counts: List[Dict[str, int]] = [defaultdict(int) for _ in range(max_chain_hops)]
+
+    for idx in act_indices:
+        valid = attention_mask[idx]
+        toks = token_ids[idx, valid]
+        eids = entity_ids[idx, valid]
+        w_primary = witness_weights[idx, valid]
+        w_roll = rollout_k[idx, valid]
+        edges = edge_matrix[idx][np.ix_(valid, valid)]
+
+        if len(toks) == 0:
+            continue
+
+        ent_mass_primary: Dict[int, float] = defaultdict(float)
+        ent_mass_roll: Dict[int, float] = defaultdict(float)
+        ent_toks: Dict[int, List[str]] = defaultdict(list)
+        ent_pos: Dict[int, int] = {}
+        for pos, (tid, eid, wp, wr) in enumerate(
+            zip(toks.tolist(), eids.tolist(), w_primary.tolist(), w_roll.tolist())
+        ):
+            ent_mass_primary[eid] += wp
+            ent_mass_roll[eid] += wr
+            ent_toks[eid].append(vocab[tid])
+            ent_pos.setdefault(eid, pos)
+
+        # Primary witness e_0*: highest signed additive logit contribution (or cross-attn mass)
+        if cross_k is not None:
+            e0 = max(ent_mass_primary.keys(), key=lambda e: ent_mass_primary[e])
+        else:
+            e0 = max(ent_mass_roll.keys(), key=lambda e: ent_mass_roll[e])
+        tbl0 = _parse_witem(ent_toks[e0][0])[0]
+        chain: List[Tuple[int, str, List[str]]] = [(e0, tbl0, ent_toks[e0])]
+        hop_table_counts[0][tbl0] += 1
+
+        visited = {e0}
+        cur_e = e0
+        for hop in range(1, max_chain_hops):
+            p_cur = ent_pos[cur_e]
+            best_nxt = None
+            best_score = -1.0
+            best_etype = 0
+            for cand_e, p_cand in ent_pos.items():
+                if cand_e in visited:
+                    continue
+                et = int(edges[p_cur, p_cand])
+                if et in (EDGE_FK_PARENT_TO_CHILD, EDGE_FK_CHILD_TO_PARENT):
+                    if ent_mass_roll[cand_e] > best_score:
+                        best_score = ent_mass_roll[cand_e]
+                        best_nxt = cand_e
+                        best_etype = et
+            if best_nxt is None:
+                break
+            tbl_n = _parse_witem(ent_toks[best_nxt][0])[0]
+            chain.append((best_nxt, tbl_n, ent_toks[best_nxt]))
+            hop_table_counts[hop][tbl_n] += 1
+            hop_edge_counts[hop][best_etype] += 1
+            visited.add(best_nxt)
+            cur_e = best_nxt
+
+        witness_chains.append(chain)
+
+    if not witness_chains:
+        return None
+
+    def _build_lgg_from_chains(sub_chains: List[List[Tuple[int, str, List[str]]]]) -> Optional[RelationalClause]:
+        n_c = len(sub_chains)
+        if n_c == 0:
+            return None
+        htc: List[Dict[str, int]] = [defaultdict(int) for _ in range(max_chain_hops)]
+        for ch in sub_chains:
+            for h, (_, th, _) in enumerate(ch):
+                if h < max_chain_hops:
+                    htc[h][th] += 1
+
+        variables: List[str] = []
+        var_tables: Dict[str, str] = {}
+        atom_literals: List[Tuple[str, str, str, str, str]] = []
+        fk_links: List[Tuple[str, str, int]] = []
+        table_counters: Dict[str, int] = defaultdict(int)
+        hop_vars: List[Optional[str]] = []
+
+        for hop in range(max_chain_hops):
+            if not htc[hop]:
+                break
+            dom_tbl, dom_cnt = max(htc[hop].items(), key=lambda kv: kv[1])
+            if dom_cnt / n_c < 0.5:
+                break
+
+            witem_counts: Dict[str, int] = defaultdict(int)
+            n_hop_matched = 0
+            for ch in sub_chains:
+                if hop < len(ch) and ch[hop][1] == dom_tbl:
+                    n_hop_matched += 1
+                    for w in set(ch[hop][2]):
+                        witem_counts[w] += 1
+            if n_hop_matched == 0:
+                break
+
+            kept = [
+                (w, cnt / n_hop_matched)
+                for w, cnt in witem_counts.items()
+                if (cnt / n_hop_matched) >= min_support
+            ]
+            kept.sort(key=lambda kv: (-kv[1], kv[0]))
+            kept = kept[:max_literals_per_var]
+            if not kept:
+                hop_vars.append(None)
+                continue
+
+            table_counters[dom_tbl] += 1
+            prefix = dom_tbl[0].lower() if dom_tbl else "e"
+            vname = f"{prefix}{table_counters[dom_tbl]}"
+            if vname in var_tables:
+                vname = f"{dom_tbl[:3].lower()}{table_counters[dom_tbl]}"
+            variables.append(vname)
+            var_tables[vname] = dom_tbl
+            hop_vars.append(vname)
+
+            for w, _ in kept:
+                tbl, col, val = _parse_witem(w)
+                atom_literals.append((vname, tbl, col, val, w))
+
+            if hop > 0 and hop_vars[hop - 1] is not None and hop_edge_counts[hop]:
+                dom_edge = max(hop_edge_counts[hop].items(), key=lambda kv: kv[1])[0]
+                fk_links.append((hop_vars[hop - 1], vname, dom_edge))
+
+        if not atom_literals:
+            return None
+        return RelationalClause(
+            variables=variables,
+            var_tables=var_tables,
+            atom_literals=atom_literals,
+            fk_links=fk_links,
+        )
+
+    # Candidate anchored clusters on e_0* (top enriched witems with >= 12% witness support)
+    dom_tbl0, _ = max(hop_table_counts[0].items(), key=lambda kv: kv[1])
+    chains_t0 = [ch for ch in witness_chains if ch[0][1] == dom_tbl0]
+    candidate_clauses: List[RelationalClause] = []
+
+    base_cl = _build_lgg_from_chains(chains_t0)
+    if base_cl is not None:
+        candidate_clauses.append(base_cl)
+
+    if len(chains_t0) >= 3:
+        bg_counts: Dict[str, int] = defaultdict(int)
+        n_bg_ents = 0
+        for idx in inact_indices[:500]:
+            valid = attention_mask[idx]
+            toks = token_ids[idx, valid]
+            eids = entity_ids[idx, valid]
+            ent_map: Dict[int, set[str]] = defaultdict(set)
+            for tid, eid in zip(toks.tolist(), eids.tolist()):
+                ent_map[eid].add(vocab[tid])
+            for tset in ent_map.values():
+                if tset and _parse_witem(next(iter(tset)))[0] == dom_tbl0:
+                    n_bg_ents += 1
+                    for w in tset:
+                        bg_counts[w] += 1
+
+        wit_counts: Dict[str, int] = defaultdict(int)
+        for ch in chains_t0:
+            for w in set(ch[0][2]):
+                wit_counts[w] += 1
+
+        anchors: List[Tuple[float, str]] = []
+        for w, cnt in wit_counts.items():
+            wf = cnt / len(chains_t0)
+            if wf < 0.12:
+                continue
+            bf = (bg_counts[w] / n_bg_ents) if n_bg_ents > 0 else 0.0
+            lift = wf - bf
+            if lift > 0.03:
+                anchors.append((lift, w))
+        anchors.sort(key=lambda kv: -kv[0])
+
+        for _, anchor_w in anchors[:4]:
+            anchored = [ch for ch in chains_t0 if anchor_w in ch[0][2]]
+            if len(anchored) >= 3:
+                cl = _build_lgg_from_chains(anchored)
+                if cl is not None:
+                    candidate_clauses.append(cl)
+
+    if not candidate_clauses:
+        return None
+    if len(candidate_clauses) == 1 or y_train is None:
+        return candidate_clauses[-1]
+
+    # Pick the candidate anchored LGG clause with highest training weighted WRAcc
+    y_arr = np.asarray(y_train, dtype=np.float64)
+    w_arr = np.ones_like(y_arr) if sample_weights is None else np.asarray(sample_weights, dtype=np.float64)
+    w_sum = max(float(w_arr.sum()), 1e-12)
+    y_bar = float(np.sum(w_arr * y_arr) / w_sum)
+
+    best_cl = candidate_clauses[0]
+    best_sc = -1e9
+    for cl in candidate_clauses:
+        m = evaluate_relational_clause(cl, vocab, token_ids, entity_ids, edge_matrix, attention_mask)
+        sc = float(np.sum(w_arr * m.astype(np.float64) * (y_arr - y_bar)) / w_sum)
+        if sc > best_sc:
+            best_sc = sc
+            best_cl = cl
+    return best_cl
+
+
 def extract_subgroup_rules(
     vocab: Sequence[str],
     token_ids: np.ndarray,
@@ -402,10 +639,14 @@ def extract_subgroup_rules(
     memberships: np.ndarray,
     rollout_attn: np.ndarray,
     edge_matrix: Optional[np.ndarray] = None,
+    entity_ids: Optional[np.ndarray] = None,
+    cross_attn: Optional[np.ndarray] = None,
+    y_train: Optional[np.ndarray] = None,
+    sample_weights: Optional[np.ndarray] = None,
     activation_threshold: float = 0.5,
-    min_share_of_top: float = 0.22,
-    min_abs_score: float = 0.03,
-    max_conjuncts: int = 5,
+    min_share_of_top: float = 0.10,
+    min_abs_score: float = 0.01,
+    max_conjuncts: int = 6,
     use_contrastive_lift: bool = True,
 ) -> List[ExtractedRule]:
     """Extract deterministic variable-bound relational clauses from trained SQRT rollouts."""
@@ -445,7 +686,10 @@ def extract_subgroup_rules(
         neg_mean = neg_mass / max(n_neg, 1)
 
         if use_contrastive_lift and n_neg > 0:
-            scores = pos_mean - 0.5 * neg_mean
+            # Strong contrastive subtraction (0.9 * neg_mean) cancels frequent background
+            # distractors whose rollout is identical across positives and negatives, while
+            # preserving co-referenced relational conjuncts elevated on activating entities.
+            scores = pos_mean - 0.9 * neg_mean
         else:
             scores = pos_mean
 
@@ -472,18 +716,38 @@ def extract_subgroup_rules(
 
         clause: Optional[RelationalClause] = None
         clause_str = flat_str
-        if edge_matrix is not None and selected_witems:
+        if edge_matrix is not None:
             act_indices = np.where(eff_act_mask)[0]
-            clause = _reconstruct_relational_clause(
-                selected_witems=selected_witems,
-                selected_token_ids=selected_tids,
-                token_ids=token_ids,
-                attention_mask=attention_mask,
-                rollout_k=rollout_attn[:, k, :],
-                edge_matrix=edge_matrix,
-                act_indices=act_indices,
-            )
-            clause_str = clause.format_clause()
+            inact_indices = np.where(inact_mask)[0]
+            # Prefer Neural Skolem Witness + Soft LGG when entity_ids are available
+            if entity_ids is not None and len(act_indices) > 0:
+                clause = _extract_witness_lgg_clause(
+                    vocab=vocab,
+                    token_ids=token_ids,
+                    entity_ids=entity_ids,
+                    attention_mask=attention_mask,
+                    rollout_k=rollout_attn[:, k, :],
+                    edge_matrix=edge_matrix,
+                    act_indices=act_indices,
+                    inact_indices=inact_indices,
+                    cross_k=cross_attn[:, k, :] if cross_attn is not None else None,
+                    y_train=y_train,
+                    sample_weights=sample_weights,
+                )
+            if clause is None and selected_witems:
+                clause = _reconstruct_relational_clause(
+                    selected_witems=selected_witems,
+                    selected_token_ids=selected_tids,
+                    token_ids=token_ids,
+                    attention_mask=attention_mask,
+                    rollout_k=rollout_attn[:, k, :],
+                    edge_matrix=edge_matrix,
+                    act_indices=act_indices,
+                )
+            if clause is not None:
+                clause_str = clause.format_clause()
+                selected_witems = [lit[4] for lit in clause.atom_literals]
+                flat_str = " AND ".join(selected_witems) if selected_witems else "<EMPTY>"
 
         rules.append(
             ExtractedRule(

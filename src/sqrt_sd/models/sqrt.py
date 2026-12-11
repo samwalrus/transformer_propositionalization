@@ -37,6 +37,7 @@ class SQRTConfig:
     dropout: float = 0.1
     pooling_attn: str = "entmax15"  # "softmax" | "entmax15" | "sparsemax"
     use_edge_bias: bool = True
+    strict_schema_mask: bool = True  # Restrict self-attention strictly to schema-valid joins (self/same_entity/FK)
     use_table_emb: bool = True
     use_input_gate: bool = False  # Optional per-witem soft vocabulary gate for cost bias
     temperature: float = 1.0      # Cross-attention logit temperature
@@ -44,12 +45,13 @@ class SQRTConfig:
 
 @dataclass
 class SQRTOutput:
-    """Forward pass outputs including soft subgroup memberships and attention rollout."""
+    """Forward pass outputs including soft subgroup memberships, value scores, and rollout."""
 
     logits: torch.Tensor             # (B, K) pre-sigmoid subgroup membership logits
     memberships: torch.Tensor        # (B, K) soft subgroup memberships s_k(x) in [0, 1]
     cross_attn: torch.Tensor         # (B, K, M) sparse cross-attention weights alpha_{k, i}
     rollout_attn: torch.Tensor       # (B, K, M) end-to-end attention rollout tilde{alpha}_{k, i}
+    token_val_scores: torch.Tensor   # (B, K, M) per-token readout value score w_k^T v_i
     self_attn_layers: List[torch.Tensor]  # List[L] of (B, H, M, M) self-attention maps
 
 
@@ -64,6 +66,7 @@ class RelationalSelfAttentionBlock(nn.Module):
         num_edge_types: int,
         dropout: float = 0.1,
         use_edge_bias: bool = True,
+        strict_schema_mask: bool = True,
     ) -> None:
         super().__init__()
         if d_model % n_heads != 0:
@@ -72,6 +75,7 @@ class RelationalSelfAttentionBlock(nn.Module):
         self.n_heads = n_heads
         self.d_head = d_model // n_heads
         self.use_edge_bias = use_edge_bias
+        self.strict_schema_mask = strict_schema_mask
 
         self.norm1 = nn.LayerNorm(d_model)
         self.qkv = nn.Linear(d_model, 3 * d_model, bias=False)
@@ -136,6 +140,16 @@ class RelationalSelfAttentionBlock(nn.Module):
             # edge_bias(edge_matrix): (B, M, M, H) -> (B, H, M, M)
             bias = self.edge_bias(edge_matrix).permute(0, 3, 1, 2)
             scores = scores + bias
+            if self.strict_schema_mask:
+                # Schema-valid Metarule restriction: tokens may only attend along self,
+                # same_entity, or direct FK links (blocking unlinked register-token leakage).
+                valid_edge = (
+                    (edge_matrix == EDGE_SELF)
+                    | (edge_matrix == EDGE_SAME_ENTITY)
+                    | (edge_matrix == EDGE_FK_PARENT_TO_CHILD)
+                    | (edge_matrix == EDGE_FK_CHILD_TO_PARENT)
+                )  # (B, M, M)
+                scores = scores.masked_fill(~valid_edge[:, None, :, :], -1e9)
 
         # Mask invalid key positions
         key_mask = attention_mask[:, None, None, :]  # (B, 1, 1, M)
@@ -199,6 +213,7 @@ class SQRTModel(nn.Module):
                     num_edge_types=config.num_edge_types,
                     dropout=config.dropout,
                     use_edge_bias=config.use_edge_bias,
+                    strict_schema_mask=config.strict_schema_mask,
                 )
                 for _ in range(config.n_layers)
             ]
@@ -206,13 +221,18 @@ class SQRTModel(nn.Module):
 
         self.out_norm = nn.LayerNorm(d)
 
-        # K learnable subgroup query vectors Q_sub in R^{K x d}
-        self.subgroup_queries = nn.Parameter(torch.randn(config.num_subgroups, d) * 0.05)
-        self.sub_key_proj = nn.Linear(d, d, bias=False)
-        self.sub_val_proj = nn.Linear(d, d, bias=False)
-
-        # Per-slot linear readout w_k^T u_k(x) + c_k -> soft subgroup membership s_k(x)
-        self.slot_weights = nn.Parameter(torch.randn(config.num_subgroups, d) * (1.0 / math.sqrt(d)))
+        # Monotone sparse-max existential pooling over K learnable subgroup witness heads:
+        #   z_{k,i} = MLP_witness(h_i)_k   (O(1) variance, nonlinear witness predicate)
+        #   alpha_k = Entmax15(z_k / T)
+        #   logit_k(x) = scale_k * sum_i alpha_{k,i} * z_{k,i} + c_k
+        # Strictly monotone in max_i z_{k,i} (scale_k > 0), eliminating both zero-value
+        # attention sinks and De Morgan universal-negation shortcuts by construction!
+        self.witness_head = nn.Sequential(
+            nn.Linear(d, d),
+            nn.GELU(),
+            nn.Linear(d, config.num_subgroups),
+        )
+        self.slot_log_scale = nn.Parameter(torch.zeros(config.num_subgroups))
         self.slot_bias = nn.Parameter(torch.zeros(config.num_subgroups))
 
     def forward(
@@ -222,6 +242,7 @@ class SQRTModel(nn.Module):
         edge_matrix: Optional[torch.Tensor] = None,
         table_ids: Optional[torch.Tensor] = None,
         compute_rollout: bool = True,
+        pooling_attn_override: Optional[str] = None,
     ) -> SQRTOutput:
         """Forward pass over a mini-batch of entity-indexed atomic witem sets.
 
@@ -252,25 +273,23 @@ class SQRTModel(nn.Module):
 
         h = self.out_norm(x)  # (B, M, d)
 
-        # Sparse cross-attention from K subgroup queries to contextualized witems
-        k_sub = self.sub_key_proj(h)  # (B, M, d)
-        v_sub = self.sub_val_proj(h)  # (B, M, d)
-
-        # (B, K, M)
-        cross_logits = torch.einsum("kd,bmd->bkm", self.subgroup_queries, k_sub) / (
-            math.sqrt(self.config.d_model) * self.config.temperature
-        )
+        # Monotone sparse-max existential pooling from K subgroup witness heads over contextualized witems
+        # Witness scores z_{k, i} in R: (B, M, K) -> (B, K, M)
+        witness_scores = self.witness_head(h).transpose(1, 2)
+        cross_logits = witness_scores / self.config.temperature
         cross_mask = attention_mask[:, None, :].expand(bsz, self.config.num_subgroups, seq_len)
+        pool_mode = pooling_attn_override or self.config.pooling_attn
         cross_attn = masked_sparse_normalize(
             cross_logits,
             mask=cross_mask,
-            mode=self.config.pooling_attn,
+            mode=pool_mode,
             dim=-1,
         )  # (B, K, M)
 
-        # Pooled existential representation u_k(x) = sum_i alpha_{k, i} v_i
-        pooled = torch.einsum("bkm,bmd->bkd", cross_attn, v_sub)  # (B, K, d)
-        logits = torch.einsum("bkd,kd->bk", pooled, self.slot_weights) + self.slot_bias[None, :]
+        # Positive scale guarantees strict monotonicity (exists e: max_i z_{k, i} > -c_k / scale_k)
+        scale = F.softplus(self.slot_log_scale) + 0.5  # (K,) > 0
+        token_val_scores = scale[None, :, None] * witness_scores  # (B, K, M)
+        logits = (cross_attn * token_val_scores).sum(dim=-1) + self.slot_bias[None, :]
         memberships = torch.sigmoid(logits)
 
         # Differentiable Attention Rollout: traces attribution from subgroup queries back
@@ -296,5 +315,6 @@ class SQRTModel(nn.Module):
             memberships=memberships,
             cross_attn=cross_attn,
             rollout_attn=rollout,
+            token_val_scores=token_val_scores,
             self_attn_layers=self_attn_layers,
         )

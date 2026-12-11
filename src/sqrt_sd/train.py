@@ -29,8 +29,10 @@ from sqrt_sd.models.losses import (
     slot_diversity_loss,
     wracc_loss,
 )
+from sqrt_sd.models.mdl import compute_subgroup_list_mdl, evaluate_mdl_addition
 from sqrt_sd.models.rule_extraction import (
     ExtractedRule,
+    RelationalClause,
     evaluate_relational_clause,
     extract_subgroup_rules,
     prune_relational_clause,
@@ -57,6 +59,7 @@ class TrainConfig:
     seed: int = 42
     device: str = "cpu"
     patience: int = 25
+    sparse_warmup_epochs: int = 12  # Smooth softmax cross-attn warmup before snapping to sparse Entmax/Sparsemax
 
 
 def select_device(requested: str = "auto") -> torch.device:
@@ -139,6 +142,7 @@ def predict_sqrt(
     memberships = np.zeros((n, k_slots), dtype=np.float32)
     cross_attn = np.zeros((n, k_slots, max_len), dtype=np.float32)
     rollout_attn = np.zeros((n, k_slots, max_len), dtype=np.float32)
+    token_val_scores = np.zeros((n, k_slots, max_len), dtype=np.float32)
 
     for start in range(0, n, batch_size):
         end = min(start + batch_size, n)
@@ -152,11 +156,13 @@ def predict_sqrt(
         memberships[start:end] = out.memberships.cpu().numpy()
         cross_attn[start:end, :, :b_len] = out.cross_attn.cpu().numpy()
         rollout_attn[start:end, :, :b_len] = out.rollout_attn.cpu().numpy()
+        token_val_scores[start:end, :, :b_len] = out.token_val_scores.cpu().numpy()
 
     return {
         "memberships": memberships[inv_order],
         "cross_attn": cross_attn[inv_order],
         "rollout_attn": rollout_attn[inv_order],
+        "token_val_scores": token_val_scores[inv_order],
         "max_len": np.array(max_len),
     }
 
@@ -268,6 +274,11 @@ def train_and_evaluate_sqrt(
 
     for epoch in range(train_cfg.epochs):
         model.train()
+        # Smooth softmax warmup prevents sparse Entmax/Sparsemax dead-support at random init
+        use_warmup_softmax = (
+            model_cfg.pooling_attn != "softmax" and epoch < train_cfg.sparse_warmup_epochs
+        )
+        pool_override = "softmax" if use_warmup_softmax else None
         # Mild noisy-length bucketing so very long outlier graphs do not inflate short batches
         noisy_len = dataset.lengths[train_idx].astype(np.float64) + rng.normal(0.0, 20.0, size=n_train)
         perm = np.argsort(noisy_len)
@@ -285,6 +296,7 @@ def train_and_evaluate_sqrt(
                 edge_matrix=tr_tensors["edge_matrix"][b_t, :b_len, :b_len],
                 table_ids=tr_tensors["table_ids"][b_t, :b_len],
                 compute_rollout=need_rollout_train,
+                pooling_attn_override=pool_override,
             )
 
             if train_cfg.objective == "wracc":
@@ -326,7 +338,7 @@ def train_and_evaluate_sqrt(
                     out.rollout_attn,
                     tr_tensors["token_costs"][b_t, :b_len],
                 )
-            if train_cfg.entropy_weight > 0.0:
+            if train_cfg.entropy_weight > 0.0 and not use_warmup_softmax:
                 reg_loss = reg_loss + train_cfg.entropy_weight * attention_entropy_loss(out.cross_attn)
             if train_cfg.div_weight > 0.0 and model_cfg.num_subgroups > 1:
                 reg_loss = reg_loss + train_cfg.div_weight * slot_diversity_loss(out.memberships)
@@ -390,14 +402,18 @@ def train_and_evaluate_sqrt(
             mean_cost = float((val_preds["rollout_attn"] * val_costs[:, None, :]).sum(axis=-1).mean())
             val_score = val_score - train_cfg.cost_weight * mean_cost
 
-        if val_score > best_val_score + 1e-5:
-            best_val_score = val_score
+        if not use_warmup_softmax:
+            if val_score > best_val_score + 1e-5:
+                best_val_score = val_score
+                best_state = copy.deepcopy(model.state_dict())
+                stale_epochs = 0
+            else:
+                stale_epochs += 1
+                if stale_epochs >= train_cfg.patience:
+                    break
+        elif best_val_score == -1e9:
+            # Keep a valid fallback state if total epochs <= sparse_warmup_epochs
             best_state = copy.deepcopy(model.state_dict())
-            stale_epochs = 0
-        else:
-            stale_epochs += 1
-            if stale_epochs >= train_cfg.patience:
-                break
 
     model.load_state_dict(best_state)
     test_preds = predict_sqrt(model, dataset, test_idx, batch_size=32, device=device, compute_rollout=True)
@@ -435,13 +451,35 @@ def train_and_evaluate_sqrt(
     msk_tr = dataset.attention_mask[train_idx, :max_l_tr]
     edg_tr = dataset.edge_matrix[train_idx, :max_l_tr, :max_l_tr]
 
+    y_extract = y_resid_tr if (train_cfg.objective == "nuisance" and y_resid_tr is not None) else dataset.y[train_idx]
+    sw_extract = sample_weights[train_idx] if sample_weights is not None else None
+    # Compute baseline-centered additive logit contribution per token:
+    #   delta_phi_{k, i}(x) = alpha_{k, i}(x) * (w_k^T v_i - v_bar_neg_k)
+    # Invariant to slot_bias shifts and provably immune to zero-value attention sinks!
+    tr_cross = tr_preds_final["cross_attn"]
+    tr_vscores = tr_preds_final["token_val_scores"]
+    tr_s = tr_preds_final["memberships"]
+    delta_phi = np.zeros_like(tr_cross)
+    for k_idx in range(tr_s.shape[1]):
+        inact = tr_s[:, k_idx] < 0.5
+        if np.any(inact):
+            pooled_neg = (tr_cross[inact, k_idx, :] * tr_vscores[inact, k_idx, :]).sum(axis=-1)
+            v_bar_neg = float(pooled_neg.mean())
+        else:
+            v_bar_neg = 0.0
+        delta_phi[:, k_idx, :] = tr_cross[:, k_idx, :] * (tr_vscores[:, k_idx, :] - v_bar_neg)
+
     rules: List[ExtractedRule] = extract_subgroup_rules(
         vocab=dataset.vocab,
         token_ids=tok_tr,
         attention_mask=msk_tr,
-        memberships=tr_preds_final["memberships"],
+        memberships=tr_s,
         rollout_attn=tr_preds_final["rollout_attn"],
         edge_matrix=edg_tr,
+        entity_ids=ent_tr,
+        cross_attn=delta_phi,
+        y_train=y_extract if train_cfg.objective != "emm" else None,
+        sample_weights=sw_extract,
     )
 
     if prune_rules and train_cfg.objective in ("wracc", "set_wracc", "nuisance"):
@@ -588,22 +626,17 @@ def train_dssd_subgroup_set(
     desc_div_weight: float = 0.05,
     prune_rules: bool = True,
     cover_by: str = "hard_rule",  # "hard_rule" | "soft"
+    use_mdl_stopping: bool = False,
+    mdl_min_gain_bits: float = 0.0,
 ) -> Dict[str, object]:
-    """Diverse Subgroup Set Discovery (DSSD / CN2-SD multiplicative covering) with SQRT.
+    """Diverse Subgroup Set Discovery (DSSD / CN2-SD multiplicative covering) with optional MDL stopping.
 
-    Discovers a set of `num_subgroups` relational subgroups with overlap controlled by
+    Discovers up to `num_subgroups` relational subgroups with overlap controlled by
     `overlap_gamma` in [0, 1] (van Leeuwen & Knobbe, 2012; Lavrač et al., 2004):
-      - Round k trains a single-slot SQRT model using multiplicative instance weights
-            w_i^{(k)} = overlap_gamma^{c_i}
-        on positive examples (keeping negative examples at weight 1.0) plus optional
-        description diversity against previously discovered rules' witem profiles.
-      - When `cover_by == "hard_rule"` (default), covering weights are updated using the
-        extracted symbolic clause's exact hard coverage so that if a neural slot initially
-        models a disjunction (A OR B), Round 1 extracts conjunctive Rule A and Round 2
-        naturally discovers the remaining conjunctive Rule B!
-      - overlap_gamma = 0.0: Standard CN2 (covered positives get weight 0 -> zero overlap).
-      - 0 < overlap_gamma < 1: DSSD / CN2-SD (multiplicative discounting -> controlled overlap).
-      - overlap_gamma = 1.0: Independent (no overlap discounting).
+      - When `use_mdl_stopping=True` (Proença et al., 2021 SSD++), each round's candidate
+        pruned relational clause is accepted ONLY if it strictly compresses the subgroup list
+        under exact Bayesian/MDL code length (on train and, when disjoint, validation),
+        automatically choosing K_hat in 0..num_subgroups and returning 0 rules on pure noise.
     """
     n_total = len(dataset.y)
     weights = np.ones(n_total, dtype=np.float32)
@@ -611,16 +644,39 @@ def train_dssd_subgroup_set(
 
     models: List[SQRTModel] = []
     subgroups: List[Dict[str, object]] = []
+    accepted_clauses: List[RelationalClause] = []
+    accepted_train_masks: List[np.ndarray] = []
+    accepted_val_masks: List[np.ndarray] = []
     soft_test_masks: List[np.ndarray] = []
     hard_test_masks: List[np.ndarray] = []
 
+    y_tr = dataset.y[train_idx]
+    y_va = dataset.y[val_idx]
     y_te = dataset.y[test_idx]
     all_idx = np.arange(n_total, dtype=np.int64)
+    vocab_size = len(dataset.vocab) - 1  # exclude <PAD>
+    val_is_disjoint = len(set(train_idx.tolist()) & set(val_idx.tolist())) == 0
+
+    max_l_tr = max(1, int(dataset.lengths[train_idx].max()))
+    tok_tr = dataset.token_ids[train_idx, :max_l_tr]
+    ent_tr = dataset.entity_ids[train_idx, :max_l_tr]
+    msk_tr = dataset.attention_mask[train_idx, :max_l_tr]
+    edg_tr = dataset.edge_matrix[train_idx, :max_l_tr, :max_l_tr]
+
+    max_l_va = max(1, int(dataset.lengths[val_idx].max()))
+    tok_va = dataset.token_ids[val_idx, :max_l_va]
+    ent_va = dataset.entity_ids[val_idx, :max_l_va]
+    msk_va = dataset.attention_mask[val_idx, :max_l_va]
+    edg_va = dataset.edge_matrix[val_idx, :max_l_va, :max_l_va]
+
     max_l_te = max(1, int(dataset.lengths[test_idx].max()))
     tok_te = dataset.token_ids[test_idx, :max_l_te]
     ent_te = dataset.entity_ids[test_idx, :max_l_te]
     msk_te = dataset.attention_mask[test_idx, :max_l_te]
     edg_te = dataset.edge_matrix[test_idx, :max_l_te, :max_l_te]
+
+    stopped_early = False
+    stop_reason = "reached_max_subgroups"
 
     for k in range(num_subgroups):
         m_cfg = copy.deepcopy(base_model_cfg)
@@ -643,7 +699,57 @@ def train_dssd_subgroup_set(
             prune_rules=prune_rules,
         )
         model_k: SQRTModel = res["model"]
+        rule_k: ExtractedRule = res["rules"][0]
+
+        hm_tr = (
+            evaluate_relational_clause(rule_k.clause, dataset.vocab, tok_tr, ent_tr, edg_tr, msk_tr)
+            if rule_k.clause is not None
+            else np.zeros(len(train_idx), dtype=bool)
+        )
+        hm_va = (
+            evaluate_relational_clause(rule_k.clause, dataset.vocab, tok_va, ent_va, edg_va, msk_va)
+            if rule_k.clause is not None
+            else np.zeros(len(val_idx), dtype=bool)
+        )
+
+        # MDL Stopping Criterion (Proença et al., 2021)
+        mdl_gain_tr = 0.0
+        mdl_gain_va = 0.0
+        if use_mdl_stopping:
+            if rule_k.clause is None or len(rule_k.clause.atom_literals) == 0:
+                stopped_early = True
+                stop_reason = "empty_candidate_clause"
+                break
+            acc_tr, mdl_gain_tr, _ = evaluate_mdl_addition(
+                accepted_clauses,
+                accepted_train_masks,
+                rule_k.clause,
+                hm_tr,
+                y_tr,
+                vocab_size=vocab_size,
+                min_gain_bits=mdl_min_gain_bits,
+            )
+            acc_va = True
+            if val_is_disjoint:
+                acc_va, mdl_gain_va, _ = evaluate_mdl_addition(
+                    accepted_clauses,
+                    accepted_val_masks,
+                    rule_k.clause,
+                    hm_va,
+                    y_va,
+                    vocab_size=vocab_size,
+                    min_gain_bits=0.0,
+                )
+            if not (acc_tr and acc_va):
+                stopped_early = True
+                stop_reason = f"mdl_rejected_round_{k+1} (train_gain={mdl_gain_tr:.2f}b, val_gain={mdl_gain_va:.2f}b)"
+                break
+
         models.append(model_k)
+        if rule_k.clause is not None:
+            accepted_clauses.append(rule_k.clause)
+            accepted_train_masks.append(hm_tr)
+            accepted_val_masks.append(hm_va)
 
         # Compute full-dataset memberships & training rollout profile for multiplicative weight update
         full_preds = predict_sqrt(model_k, dataset, all_idx, batch_size=64, device=select_device(t_cfg.device))
@@ -652,7 +758,6 @@ def train_dssd_subgroup_set(
         sm_te = s_te >= 0.5
         soft_test_masks.append(sm_te)
 
-        rule_k: ExtractedRule = res["rules"][0]
         hm_te = (
             evaluate_relational_clause(rule_k.clause, dataset.vocab, tok_te, ent_te, edg_te, msk_te)
             if rule_k.clause is not None
@@ -662,6 +767,8 @@ def train_dssd_subgroup_set(
 
         sg_info = dict(res["metrics"]["all_subgroups"][0])
         sg_info["slot"] = k
+        sg_info["mdl_gain_train_bits"] = round(float(mdl_gain_tr), 2)
+        sg_info["mdl_gain_val_bits"] = round(float(mdl_gain_va), 2)
         sg_info["test_memberships"] = sm_te.astype(int).tolist()
         subgroups.append(sg_info)
 
@@ -689,14 +796,11 @@ def train_dssd_subgroup_set(
                 dataset.edge_matrix[:, :max_l_all, :max_l_all],
                 dataset.attention_mask[:, :max_l_all],
             ).astype(np.float32)
-            # Fall back to soft membership only if the hard rule covers nothing or everything
             cov_frac = float(hm_all.mean())
             cover_signal = hm_all if (0.01 < cov_frac < 0.99) else s_all
         else:
             cover_signal = s_all
 
-        # Multiplicative weight update on positive examples only (Lavrač et al. 2004 CN2-SD):
-        # Negative examples keep weight 1.0 so later subgroups still avoid false positives.
         is_pos_all = dataset.y > 0.5
         if overlap_gamma <= 1e-6:
             covered_pos = is_pos_all & (cover_signal >= 0.5)
@@ -705,17 +809,28 @@ def train_dssd_subgroup_set(
             disc = np.where(is_pos_all, np.power(overlap_gamma, cover_signal), 1.0)
             weights = (weights * disc).astype(np.float32)
 
-    soft_mat = np.stack(soft_test_masks, axis=1)  # (N_te, K)
-    hard_mat = np.stack(hard_test_masks, axis=1)
-    union_soft = np.any(soft_mat, axis=1)
-    union_hard = np.any(hard_mat, axis=1)
+    k_found = len(subgroups)
+    if k_found > 0:
+        soft_mat = np.stack(soft_test_masks, axis=1)  # (N_te, K_found)
+        hard_mat = np.stack(hard_test_masks, axis=1)
+        union_soft = np.any(soft_mat, axis=1)
+        union_hard = np.any(hard_mat, axis=1)
+    else:
+        soft_mat = np.zeros((len(test_idx), 0), dtype=bool)
+        hard_mat = np.zeros((len(test_idx), 0), dtype=bool)
+        union_soft = np.zeros(len(test_idx), dtype=bool)
+        union_hard = np.zeros(len(test_idx), dtype=bool)
 
     pair_jacc: List[float] = []
     pair_hard_jacc: List[float] = []
-    for k1 in range(num_subgroups):
-        for k2 in range(k1 + 1, num_subgroups):
+    for k1 in range(k_found):
+        for k2 in range(k1 + 1, k_found):
             pair_jacc.append(jaccard_index(soft_mat[:, k1], soft_mat[:, k2]))
             pair_hard_jacc.append(jaccard_index(hard_mat[:, k1], hard_mat[:, k2]))
+
+    final_mdl_test = compute_subgroup_list_mdl(
+        accepted_clauses, hard_test_masks, y_te, vocab_size=vocab_size
+    )
 
     return {
         "models": models,
@@ -723,9 +838,15 @@ def train_dssd_subgroup_set(
         "soft_masks": soft_mat,
         "hard_masks": hard_mat,
         "metrics": {
-            "num_subgroups": num_subgroups,
+            "max_subgroups": num_subgroups,
+            "num_subgroups_found": k_found,
             "overlap_gamma": overlap_gamma,
             "cover_by": cover_by,
+            "use_mdl_stopping": use_mdl_stopping,
+            "stopped_early": stopped_early,
+            "stop_reason": stop_reason,
+            "test_mdl_total_bits": round(final_mdl_test.total_bits, 2),
+            "test_mdl_compression_gain_bits": round(final_mdl_test.compression_gain_bits, 2),
             "set_union_coverage": float(union_soft.mean()),
             "set_union_wracc": wracc(y_te, union_soft.astype(np.float64)),
             "set_hard_union_coverage": float(union_hard.mean()),
