@@ -1,0 +1,472 @@
+\documentclass[runningheads]{llncs}
+
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{listings}
+
+\setlist{topsep=3pt,itemsep=1.5pt,parsep=0pt}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black
+}
+
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  breaklines=true,
+  breakatwhitespace=true,
+  frame=single,
+  framesep=3pt,
+  aboveskip=4pt,
+  belowskip=4pt,
+  backgroundcolor=\color{gray!6},
+  rulecolor=\color{gray!35}
+}
+\newcommand{\code}[1]{\texttt{\scriptsize\allowbreak #1}}
+\renewcommand{\arraystretch}{0.94}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{7pt plus 2pt minus 2pt}
+\setlength{\intextsep}{7pt plus 2pt minus 2pt}
+\renewcommand{\topfraction}{0.88}
+\renewcommand{\bottomfraction}{0.88}
+\renewcommand{\textfraction}{0.10}
+\renewcommand{\floatpagefraction}{0.75}
+
+\newcommand{\SQRT}{\textsc{SQRT}}
+\newcommand{\WRAcc}{\operatorname{WRAcc}}
+\newcommand{\Entmax}{\alpha\text{-}\operatorname{Entmax}}
+\newcommand{\ind}[1]{\mathbb{I}\!\left[#1\right]}
+\newcommand{\R}{\mathbb{R}}
+
+\begin{document}
+
+\title{Soft Predicate Invention: Relational Subgroup Discovery via Sparse Attention over Atomic Witems}
+\titlerunning{Soft Predicate Invention with SQRT}
+
+\author{Anonymous Author(s)}
+\authorrunning{Anonymous Author(s)}
+\institute{Submission to ECML PKDD 2027 Research Track}
+
+\maketitle
+
+\begin{abstract}
+Relational subgroup discovery (RSD) seeks human-readable descriptions of subpopulations whose target distribution or causal response departs sharply from the background population. Classic propositionalization methods such as Wordification unfold relational joins into discrete attribute-value tokens (``witems''), but capturing multi-attribute or multi-table interactions requires enumerating compound witems---causing exponential feature explosion identical to discrete $n$-gram models. Conversely, shallow bag-of-witems embeddings such as PropStar avoid sparsity by averaging atomic witem vectors, yet lose entity co-reference and cannot distinguish whether two predicates hold for the \emph{same} related entity or for two unrelated rows.
+
+We bridge these paradigms through a simple theoretical insight: an encoder-only Transformer operating over entity-indexed atomic witems performs \emph{differentiable dyadic predicate invention} analogous to Metagol's Chain metarule, composing schema-valid relational paths up to length $2^L$ across $L$ layers without pre-computing compound features. We introduce the \textbf{Sparse Subgroup-Query Relational Transformer (\SQRT{})}, which pairs strict schema-masked self-attention with monotone sparse-max existential pooling, a shift-invariant nuisance-orthogonal objective, soft actionability cost priors, and Minimum Description Length (MDL) stopping. A Neural Skolem Witness extractor reconstructs explicit variable-bound first-order clauses (\texttt{exists r1, w1: ...}) directly from learned attention patterns. Across five controlled synthetic benchmarks, nine real-world relational and subgroup datasets, and a three-axis scaling study, \SQRT{} recovers exact multi-hop clauses where bag-of-witems models sit at chance, avoids a $202{,}000$-feature / $459$\,MB blowup in Wordification ($n=3$), prevents rule explosion under MDL, and outperforms baselines on medium-to-large subgroup benchmarks.
+
+\keywords{Relational Subgroup Discovery \and Propositionalization \and Wordification \and Predicate Invention \and Sparse Attention \and Minimum Description Length.}
+\end{abstract}
+
+% ============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+In many scientific and biomedical problems, finding a black-box classifier that separates two labels is less useful than \emph{characterizing} coherent subpopulations whose behavior stands out from the rest of the cohort. Subgroup discovery (SD) and Exceptional Model Mining (EMM)~\cite{lavrac2004cn2sd,atzmueller2015subgroup,duivesteijn2016emm} formalize this goal: rather than partitioning the entire feature space, we look for compact, auditable descriptions $S(x)$ that isolate cohorts with an unusual target rate or an unusual treatment response.
+
+Yet characterization is inherently goal-dependent. Consider observing a mixed group of African and Indian elephants in a zoo without prior guidance. Real entities sit at the intersection of several equally valid, cross-cutting partitions: sex (male vs.\ female), age (juvenile vs.\ adult), enclosure, and species (African vs.\ Indian). An unguided learner will naturally latch onto whichever split explains the most variance---typically sex or age---rather than the cross-cutting morphological traits (ear shape, cranial ridge) that distinguish species. In disease biology or single-cell analysis, the same tension appears daily: donor sex, sequencing batch, and cell cycle dominate raw variance, while scientifically pertinent subgroups are those orthogonal to known confounders, grounded in actionable regulators, or predictive of a shifted perturbation response. In Inductive Logic Programming (ILP), domain pertinence is encoded explicitly through \emph{language bias}~\cite{lavrac1991linus,zelezny2006rsd}; in neural models, there is rarely an explicit, transparent place to express it.
+
+When data reside across multiple linked database tables, relational subgroup discovery faces a second, structural bottleneck. Classic propositionalization methods such as Wordification~\cite{perovsek2015wordification} flatten relational joins into bags of synthetic tokens called \emph{witems} (e.g., \texttt{car\_shape\_rectangle}). As Lavra\v{c} et al.~\cite{lavrac2020propositionalization,lavrac2021representation} showed in their unifying ``two sides of the same coin'' framework, symbolic propositionalization and neural embeddings are two transformations of the same relational structure into a flat vector space, each paying an opposite price:
+\begin{itemize}
+  \item \textbf{Combinatorial sparsity in discrete propositionalization.} Capturing interactions between attributes on the same child record or across foreign keys requires concatenating atomic witems into compound strings of length $n$ (\texttt{word\_att\_length} $> 1$). Just like increasing $n$ in a discrete $n$-gram language model, the feature space explodes combinatorially as distractor attributes grow.
+  \item \textbf{Loss of variable co-reference in bag-of-witems embeddings.} Replacing discrete bags with shallow neural embeddings such as PropStar~\cite{lavrac2020propositionalization} eliminates sparsity, but pooling unindexed tokens discards which entity each fact came from. Suppose Sam has a mother who is a teacher and a brother who is a doctor. A flattened bag contains both \texttt{role=mother} and \texttt{occupation=doctor}, making it impossible to distinguish $\exists m\,(\text{mother}(x,m) \wedge \text{doctor}(m))$ from $(\exists m_1\,\text{mother}(x,m_1)) \wedge (\exists m_2\,\text{doctor}(x,m_2))$.
+\end{itemize}
+
+This paper shows that viewing Transformers as continuous, variable-length relational compositors resolves both bottlenecks at once. Because pairwise self-attention computes soft binary relations between tokens, stacking $L$ layers over \emph{entity-indexed atomic witems} mirrors iterative dyadic predicate invention in Metagol~\cite{muggleton2015metagol}---composing relational chains up to length $2^L$ while keeping entity identity intact until a final sparse existential pooling step.
+
+\paragraph{Contributions.}
+\begin{enumerate}
+  \item \textbf{Theoretical bridge (Sec.~\ref{sec:theory}):} We contrast \emph{pre-join existential projection} (Wordification/PropStar) with \emph{post-join existential pooling} (entity-indexed attention), link $L$-layer schema-masked self-attention to Metagol's Chain metarule, and map classic ILP language biases onto differentiable levers.
+  \item \textbf{The \SQRT{} method (Sec.~\ref{sec:method}):} We combine strict schema-masked self-attention, monotone sparse-max existential pooling, shift-invariant nuisance-orthogonal, causal EMM, and rollout-cost objectives, a Neural Skolem Witness extractor that outputs variable-bound clauses (\code{exists r1, w1: ...}), and sequential covering with Bayesian/MDL stopping~\cite{proenca2022robust}.
+  \item \textbf{Empirical study (Sec.~\ref{sec:experiments}):} Across five guarded synthetic benchmarks, nine real datasets (ILP, RDM, Popper, SSD++/DSSD), and a three-axis scaling benchmark, we show where \SQRT{} excels and document its small-$N$ and optimization trade-offs honestly.
+\end{enumerate}
+
+% ============================================================================
+\section{Background and Related Work}
+\label{sec:background}
+
+\paragraph{Propositionalization and Relational Subgroup Discovery.}
+Systems such as LINUS~\cite{lavrac1991linus} and RSD~\cite{zelezny2006rsd} propositionalize relational databases into existentially quantified first-order features for subgroup learners like CN2-SD~\cite{lavrac2004cn2sd}. Wordification~\cite{perovsek2015wordification} unfolds relational paths into bag-of-witems documents weighted by TF-IDF, and Lavra\v{c} et al.~\cite{lavrac2020propositionalization,lavrac2021representation} bridged symbolic propositionalization with neural embeddings via PropStar (embedding atomic witems with StarSpace~\cite{wu2018starspace}). However, orderless bag pooling loses variable co-reference across records.
+
+\paragraph{Diverse Subgroup Sets, MDL Stopping, and EMM.}
+CN2-SD~\cite{lavrac2004cn2sd} and DSSD~\cite{vanleeuwen2012dssd} discover diverse subgroup sets by down-weighting covered positives and promoting description diversity. To prevent pattern explosion, SSD++~\cite{proenca2021robust,proenca2022robust} scores subgroup lists using Bayesian Minimum Description Length (MDL), halting when new rules stop compressing the target. Exceptional Model Mining (EMM)~\cite{duivesteijn2016emm} extends subgroup discovery from univariate shifts to shifts in local model parameters such as causal treatment slopes.
+
+\paragraph{Dyadic Predicate Invention and Relational Transformers.}
+Metagol~\cite{muggleton2015metagol} showed that dyadic Datalog with the Chain metarule $P(A,B) \leftarrow Q(A,C) \wedge R(C,B)$ and predicate invention is Turing-complete on finite domains. Popper~\cite{cropper2021popper} learns programs via failure constraints, while $\partial$ILP~\cite{evans2018dilp}, Neural Logic Machines~\cite{dong2019nlm}, and Tensor Logic~\cite{domingos2025tensor} relax deduction into tensor operations. Rather than learning recursive programs, \SQRT{} pairs permutation-invariant attention~\cite{vaswani2017attention,zaheer2017deepsets,lee2019settransformer,ying2021graphormer} and slot-like queries~\cite{locatello2020slot} with sparse normalization ($\alpha$-Entmax and Sparsemax)~\cite{martins2016sparsemax,peters2019entmax} over atomic witems, complementing Relational Deep Learning~\cite{fey2024rdl} with auditable variable-bound rules.
+
+% ============================================================================
+\section{Theoretical Bridge: Attention as Soft Predicate Invention}
+\label{sec:theory}
+
+We begin with the core representational difference between classic propositionalization and entity-indexed attention, stated first in plain intuition and then formally.
+
+\subsection{Pre-Join vs.\ Post-Join Existential Projection}
+\label{sec:pre_vs_post}
+
+Return to the example from Section~\ref{sec:intro}: Sam has two relatives, a mother who is a teacher and a brother who is a doctor, and we want to test the subgroup rule \emph{``Sam has a mother who is a doctor.''}
+\begin{itemize}
+  \item \textbf{Classic Wordification / PropStar (squash first, join later):} All facts about Sam's relatives are emptied into a single bag of tokens (\code{mother}, \code{teacher}, \code{brother}, \code{doctor}). Because entity identity is discarded before attributes are combined, the model cannot tell whether \code{mother} and \code{doctor} came from the same person or two different people.
+  \item \textbf{\SQRT{} (join first, squash later):} Every atomic witem keeps a silent local ``name tag'' (its row/entity identifier $e_i$) while self-attention runs. Self-attention checks whether \texttt{mother} and \texttt{doctor} share the same name tag (or a foreign-key link). Only \emph{after} this relational composition does sparse subgroup pooling squash the neighborhood down to a single scalar membership $s_k(x) \in [0, 1]$ asking whether at least one matching entity exists.
+\end{itemize}
+
+Formally, let $x$ be a target entity and let $\mathcal{E}(x)$ be the set of database tuples reachable from $x$ within $H$ foreign-key hops. Each tuple $e \in \mathcal{E}(x)$ emits a set of atomic attribute-value witems $\mathcal{W}(e)$ of the form \texttt{table\_\_col\_\_val}. Classic atomic Wordification maps $x$ to an unindexed multiset prior to any feature composition:
+\begin{equation}
+  \Phi_{\text{Word}}(x) = \biguplus_{e \in \mathcal{E}(x)} \mathcal{W}(e).
+  \label{eq:prejoin}
+\end{equation}
+Any function $f(\Phi_{\text{Word}}(x))$ (including TF-IDF linear models and PropStar's bag-of-witems embeddings) performs \emph{pre-join existential projection}: it cannot separate a conjunctive existential query over one entity from separate existentials over distinct entities, because
+\begin{equation}
+  \exists e \in \mathcal{E}(x):\big(P(e) \wedge Q(e)\big)
+  \;\not\equiv\;
+  \big(\exists e_1 \in \mathcal{E}(x): P(e_1)\big) \wedge \big(\exists e_2 \in \mathcal{E}(x): Q(e_2)\big).
+  \label{eq:non_equiv}
+\end{equation}
+Concatenating pairs or triples of witems within a row (\texttt{word\_att\_length} $= n$) partially restores intra-row co-reference, but only at an $O(C^n)$ combinatorial blowup in the number of attributes $C$, and still fails across multi-table foreign-key hops unless multi-table joins are enumerated explicitly.
+
+Instead, \SQRT{} represents $x$'s relational neighborhood as an unordered sequence of $m$ entity-indexed atomic pairs $\{(w_i, e_i)\}_{i=1}^{m}$ together with a pairwise schema relation matrix $R \in \{0, \dots, 5\}^{m \times m}$ recording whether $(w_i, w_j)$ belong to the same token (\texttt{self}), the same row (\texttt{same\_entity}, $e_i = e_j$), a direct parent-to-child or child-to-parent foreign-key link (\texttt{fk\_p2c}, \texttt{fk\_c2p}), the same table on different rows (\texttt{same\_table}), or unrelated rows (\texttt{other}). Contextualized representations $H^{(L)} = [h_1^{(L)}, \dots, h_m^{(L)}]$ are computed via $L$ layers of schema-aware self-attention while $R$ keeps entity co-reference intact; only at the readout layer does sparse pooling project away the local entity identifiers $e_i$ to compute the existential decision $s_k(x) \in [0, 1]$.
+
+\subsection{Dyadic Self-Attention and Metagol's Chain Metarule}
+\label{sec:dyadic}
+
+In dyadic Inductive Logic Programming (Metagol~\cite{muggleton2015metagol}), multi-table hypotheses are constructed from binary predicates using the Chain metarule:
+\begin{equation}
+  P(A, B) \leftarrow Q(A, C) \wedge R(C, B),
+  \label{eq:chain}
+\end{equation}
+whose semantics on a finite domain is Boolean matrix multiplication of adjacency matrices, $M_P = M_Q \cdot M_R$. Because every invented predicate $P$ is itself binary, stacking $L$ chaining steps composes relational paths of length up to $2^L$ via repeated squaring ($A^2, A^4, \dots, A^{2^L}$), and restricting to dyadic predicates with predicate invention remains universally expressive on finite relational structures~\cite{muggleton2015metagol}.
+
+Standard dot-product self-attention is likewise strictly dyadic: in layer $\ell$, head $h$ computes a pairwise interaction matrix $A^{(\ell, h)}_{ij}$ between token pairs $(i, j)$ and aggregates contextualized representations $h_i^{(\ell+1)}$ across $j$. When attention is restricted to schema-valid pairs $\mathcal{V} = \{\texttt{self}, \texttt{same\_entity}, \texttt{fk\_p2c}, \texttt{fk\_c2p}\}$, a single layer binds attributes on the same entity ($e_i = e_j$) or across one foreign-key join; after $L$ layers, each token representation $h_i^{(L)}$ integrates information from relational chains of length up to $2^L$ (or $L$ message-passing hops under strict local masking, with $L$ layers directly bounding the join horizon). Crucially, the schema relation matrix $R_{ij}$ plays the exact role of a \emph{metarule prior}: it prevents attention heads from wasting capacity---or leaking signals---across syntactically invalid pairs of unlinked rows.
+
+\subsection{Translating ILP Language Bias into Differentiable Levers}
+\label{sec:language_bias}
+
+A central lesson from ILP and subgroup discovery is that ``what makes a characterization pertinent'' depends on domain context~\cite{lavrac1991linus,zelezny2006rsd}. Table~\ref{tab:bridge} summarizes how both the logical mechanics of RSD/Metagol and the three classic ILP language biases map cleanly onto modular, inspectable components of \SQRT{}.
+
+\begin{table}[tb]
+\centering
+\caption{Structural and scientific-bias correspondence between symbolic ILP/RSD, bag-of-witems embeddings (Wordification/PropStar), and \SQRT{}.}
+\label{tab:bridge}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{p{2.9cm}p{3.0cm}p{2.8cm}p{3.3cm}}
+\toprule
+\textbf{Concept / Bias} & \textbf{Symbolic RSD / Metagol} & \textbf{Wordification / PropStar} & \textbf{\SQRT{} (Ours)} \\
+\midrule
+Variable binding ($e$) & Explicit logical variable $M$ & Discarded immediately & Preserved via edge matrix $R_{ij}$ \\
+Conjunction ($P \wedge Q$) & Clause body $p(M), q(M)$ & Only if pre-concatenated ($n>1$) & Strict schema-masked self-attention \\
+Existential ($\exists M$) & Head projection $\text{has\_p}(X) \leftarrow \dots$ & Implicit union before joining & Monotone sparse-max witness pooling \\
+Vocabulary bias & Hard predicate inclusion list & Manual pre-filtering & Soft actionability cost $c_i$ on rollout \\
+Structural / metarule bias & Mode declarations \& Chain metarule & Fixed join templates & Strict schema edge mask + learned bias $b(R_{ij})$ \\
+Preference / pertinence bias & Quality metric \& background rules & Standard WRAcc / BCE & Shift-invariant nuisance-orthogonal \& EMM losses + MDL \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+% ============================================================================
+\section{Method: Sparse Subgroup-Query Relational Transformer}
+\label{sec:method}
+
+We now present \SQRT{}, detailing each component and the specific optimization and interpretability pitfalls that motivated its design.
+
+\subsection{Entity-Indexed Atomic Input and Strict Schema Self-Attention}
+
+Given a multi-table relational database, we perform breadth-first traversal up to $H$ foreign-key hops from each target entity $x$. Numerical columns are discretized into quantile bins (4 bins by default) so every attribute-value fact becomes an atomic witem token $w_i = \texttt{table\_\_col\_\_val}$ with embedding $e_{\text{tok}}(w_i) \in \R^d$ plus a learned table-type embedding $e_{\text{tbl}}(\text{table}(w_i)) \in \R^d$. Because child records in a relational join form an unordered set, we omit sequence positional encodings completely, preserving permutation invariance.
+
+In each of $L$ pre-LayerNorm Transformer blocks, head $h$ computes attention logits with a learned per-head schema bias $b^{(h)}(R_{ij})$ initialized to favor valid joins ($+2.0$ for \texttt{same\_entity} and \texttt{fk}, $+0.5$ for \texttt{self}, $-1.5$ for \texttt{other}):
+\begin{equation}
+  S^{(\ell, h)}_{ij} = \frac{\big(h_i^{(\ell)} W_Q^{(\ell,h)}\big)\big(h_j^{(\ell)} W_K^{(\ell,h)}\big)^\top}{\sqrt{d_h}} + b^{(\ell,h)}(R_{ij}) + M_{\text{schema}}(R_{ij}),
+  \label{eq:self_attn}
+\end{equation}
+where $M_{\text{schema}}(R_{ij}) = 0$ if $R_{ij} \in \{\texttt{self}, \texttt{same\_entity}, \texttt{fk\_p2c}, \texttt{fk\_c2p}\}$ and $-\infty$ otherwise.
+
+\paragraph{Why strict masking matters.}
+Using only a soft negative bias on unlinked rows allows multi-layer self-attention to ``launder'' a relational match from a witness row onto an unrelated token in layer 2, keeping high neural WRAcc while corrupting extracted rules (Table~\ref{tab:ablations}). Hard schema masking guarantees that every representation $h_i^{(L)}$ depends strictly on its connected relational neighborhood.
+
+\subsection{Monotone Sparse-Max Existential Pooling}
+
+A naive Slot-Attention readout $s_k(x) = \sigma\!\big(w_k^\top \sum_i \alpha_{k,i} (h_i^{(L)} W_V) + c_k\big)$ with unconstrained signed weights $w_k$ admits two shortcuts that break symbolic interpretability: (1)~\emph{zero-value attention sinks}, where negative instances park attention on unrelated negative-valued tokens, and (2)~\emph{De Morgan universal-negation shortcuts}, where the readout detects ``no broken witness exists'' ($\neg\exists e\,\neg(\dots)$) instead of $\exists e\,(P(e) \wedge Q(e))$.
+
+\SQRT{} prevents both shortcuts by construction via \emph{monotone sparse-max existential pooling}. A two-layer MLP maps each contextualized witem $h_i^{(L)}$ to a scalar witness score $z_{k,i} = \mathrm{MLP}_{\text{wit}}(h_i^{(L)})_k$, which drives both sparse cross-attention and readout through a positive scale $\gamma_k = \operatorname{softplus}(u_k) + 0.5 > 0$:
+\begin{equation}
+  \alpha_{k} = \Entmax\!\left(\frac{z_k}{\tau}\right), \qquad
+  \ell_k(x) = \gamma_k \sum_{i=1}^{m} \alpha_{k,i} z_{k,i} + c_k, \qquad
+  s_k(x) = \sigma(\ell_k(x)),
+  \label{eq:monotone_pool}
+\end{equation}
+where $\Entmax$ uses closed-form $1.5$-Entmax~\cite{peters2019entmax} (or exact Sparsemax at $\alpha=2$~\cite{martins2016sparsemax}), preceded by $10\text{--}12$ epochs of smooth softmax warmup so sparse supports do not die at random initialization. Because $\gamma_k > 0$ and $\sum_i \alpha_{k,i} z_{k,i}$ is a smooth, monotone approximation to $\max_i z_{k,i}$, membership $s_k(x)$ increases if and only if \emph{there exists at least one} witness token $i$ whose local relational neighborhood scores above threshold $-c_k/\gamma_k$.
+
+\subsection{Differentiable Subgroup Objectives and Scientific Language Bias}
+
+All objectives share the same \SQRT{} backbone, selecting the scientific lens cleanly through the loss function:
+
+\paragraph{1. Weighted Relative Accuracy and DSSD Covering.}
+For a binary target $y \in \{0, 1\}$ and optional per-instance covering weights $w_i \ge 0$, we minimize the negative exact weighted WRAcc~\cite{lavrac2004cn2sd} plus a small binary cross-entropy (BCE) term ($\lambda_{\text{bce}} \in [0.05, 0.20]$) that keeps logit gradients strictly non-vanishing away from $s \in \{0, 1\}$:
+\begin{equation}
+  \mathcal{L}_{\text{WRAcc}} = -\frac{\sum_{i=1}^B w_i\, s_k(x_i)\,(y_i - \bar{y}_w)}{\sum_{i=1}^B w_i} + \lambda_{\text{bce}}\, \mathrm{BCE}_w(\ell_k, y), \qquad \bar{y}_w = \frac{\sum_i w_i y_i}{\sum_i w_i}.
+  \label{eq:wracc}
+\end{equation}
+Using the weighted mean $\bar{y}_w$ ensures $\mathbb{E}_w[y - \bar{y}_w] = 0$ so later covering rounds never collapse at initialization. To discover a diverse set of subgroups with user-controlled overlap $\gamma \in [0, 1]$ (following DSSD~\cite{vanleeuwen2012dssd}), sequential covering updates positive weights after each accepted hard rule $r_k$ via $w_i \leftarrow w_i \cdot \gamma^{r_k(x_i)}$ ($\gamma=0$ enforces disjoint CN2-style covering; $\gamma \in (0, 1)$ implements multiplicative discounting), paired with a description-diversity penalty minimizing squared cosine similarity between the current witem rollout profile and previously discovered rules.
+
+\paragraph{2. Shift-Invariant Nuisance-Orthogonal Objective (Cross-Cutting Subgroups).}
+Suppose known nuisance covariates $Z$ (e.g., sex, age, batch) dominate target variance. We fit a baseline model $M_0(y \mid Z)$ strictly on the training split to obtain centered residuals $r_i = y_i - \hat{p}_0(Z_i)$, and maximize residualized WRAcc while penalizing correlation with $Z$:
+\begin{equation}
+  \mathcal{L}_{\text{nuis}} = -\frac{1}{B}\sum_{i=1}^{B} s_k(x_i)\,(r_i - \bar{r}) \;+\; \lambda_{\text{orth}}\, \frac{1}{d_Z}\sum_{j=1}^{d_Z} \operatorname{Corr}\!\big(\ell_k(x),\, Z_{\cdot, j}\big)^2.
+  \label{eq:nuisance}
+\end{equation}
+Crucially, computing Pearson correlation on the \emph{pre-sigmoid logits} $\ell_k(x)$ rather than on $s_k(x)$ makes the penalty strictly shift-invariant: $\partial \operatorname{Corr}(\ell_k, Z)^2 / \partial c_k = 0$. In contrast, computing correlation on post-sigmoid $s_k(x)$ gives the optimizer a trivial escape hatch---pushing $c_k \to -\infty$ so $s_k \to 0$ and $\operatorname{Var}(s_k) \to 0$---which caused empty-subgroup collapse prior to this fix.
+
+\paragraph{3. Perturbation EMM (Heterogeneous Causal Response).}
+When a subgroup exhibits no mean shift in $Y$ but responds differently to a continuous or binary treatment $T$, we compute differentiable weighted least-squares slopes $\hat{\beta}_{\text{in}}$ (weighted by $s_k$) and $\hat{\beta}_{\text{out}}$ (weighted by $1 - s_k$) inside each mini-batch and maximize
+\begin{equation}
+  \mathcal{J}_{\text{EMM}}(s_k) = \bar{s}_k (1 - \bar{s}_k)\, (\hat{\beta}_{\text{in}} - \hat{\beta}_{\text{out}}), \qquad \bar{s}_k = \frac{1}{B}\sum_{i=1}^{B} s_k(x_i).
+  \label{eq:emm}
+\end{equation}
+Under $Y = \beta_0 T + \Delta\beta \cdot \ind{x \in S^*} T + \epsilon$ with centered $T$, an elementary algebraic identity shows $\bar{s}_k(1 - \bar{s}_k)(\hat{\beta}_{\text{in}} - \hat{\beta}_{\text{out}}) = \Delta\beta \cdot \WRAcc(s_k; S^*)$, yielding a unique global maximum at $s_k = \ind{S^*}$ with zero trivial empty or full collapse.
+
+\paragraph{4. Soft Actionability Cost via Attention Rollout.}
+Hard ILP language bias excludes uncharacterized predicates completely, creating confirmation bias when biology surprises us. Instead, each witem token $i$ carries a domain cost $c_i > 0$ (low for actionable regulators, high for correlational passengers). To prevent high-cost tokens from laundering their signal through low-cost tokens during self-attention, we trace end-to-end attention flow via differentiable Attention Rollout~\cite{abnar2020rollout}, $\tilde{\alpha}_k = \alpha_k \prod_{\ell=L}^{1} \big(\tfrac{1}{2} I + \tfrac{1}{2} \bar{A}^{(\ell)}\big)$, and add a soft prior $\mathcal{L}_{\text{cost}} = \lambda_{\text{cost}}\,\mathbb{E}[\sum_i \tilde{\alpha}_{k,i} c_i]$ alongside an optional per-witem vocabulary gate $g(w) \in (0, 1)$. If an actionable mechanism explains the subgroup nearly as well as a passenger, the model chooses the actionable one; if an uncharacterized feature carries a strong surprise signal, the data override the prior.
+
+\subsection{Neural Skolem Witness Rule Extraction and MDL Stopping}
+\label{sec:rule_extraction}
+
+To produce auditable relational rules with explicit existential variables, we combine \SQRT{}'s entity index $e_i$ with a deterministic post-hoc extractor:
+\begin{enumerate}
+  \item \textbf{Baseline-centered witness attribution.} On training data, let $\bar{v}_{\text{neg}}$ be the mean per-token score $\gamma_k z_{k,i}$ over negatives. For each activating instance ($s_k(x) \ge 0.5$), each token gets excess attribution $\Delta\phi_{k,i}(x) = \alpha_{k,i}(x)\,(v_{k,i}(x) - \bar{v}_{\text{neg}})$, isolating the witness entity $e^*(x)$ driving activation.
+  \item \textbf{Mode-anchored soft LGG.} Starting from each instance's top-attribution token, we traverse connected same-entity and FK edges to collect a local witness graph, anchor on the modal witness, and retain consistently co-occurring literals and FK links to form a variable-bound clause, e.g.:
+  \begin{lstlisting}
+exists p1, w1, r1: projects.domain(p1)=genomics AND fk(w1, p1)
+  AND workplaces.dept(w1)=oncology AND fk(r1, w1) AND relatives.role(r1)=mother
+  \end{lstlisting}
+  \item \textbf{Backtracking evaluation and pruning.} Each clause is evaluated exactly via backtracking over the entity graph, and greedy backward pruning on the training split removes any redundant literal that preserves connectivity without lowering weighted WRAcc.
+\end{enumerate}
+
+To halt sequential covering automatically without tuning $K$, we adapt SSD++'s exact Bayesian/MDL subgroup-list criterion~\cite{proenca2022robust}. Given $K$ disjointly evaluated hard clauses covering $(n_k, p_k)$ examples (with remainder $(n_0, p_0)$), total code length is $L(D, M) = L_{\text{data}}(D \mid M) + L_{\text{model}}(M)$, where $L_{\text{data}} = \sum_{j=0}^K \log_2 \frac{(n_j + 1)!}{p_j!\,(n_j - p_j)!}$ ($\mathrm{Beta}(1, 1)$ prequential bits) and $L_{\text{model}}$ sums Rissanen universal integer codes~\cite{rissanen1983universal} for $K$, clause lengths, vocabulary literals, and FK links. A round is accepted only if $\Delta L > \tau_{\text{bits}}$ (and positive validation gain when disjoint); otherwise covering stops, naturally returning $\hat{K} = 0$ on pure noise.
+
+% ============================================================================
+\section{Experimental Evaluation}
+\label{sec:experiments}
+
+We design our experiments to test each theoretical claim directly, using both controlled synthetic benchmarks (where ground-truth clauses, confounders, and causal slopes are known) and nine real-world benchmarks.
+
+\subsection{Experimental Setup and Statistical Guardrails}
+
+\paragraph{Synthetic benchmark suite.}
+We build five multi-table synthetic benchmarks and verify 19 automated statistical guardrails before training any neural model:
+\begin{itemize}
+  \item \textbf{Co-Reference Binding ($d \in \{1, 2, 3\}$, $N=2{,}000$):} Positives contain a linked 1-, 2-, or 3-hop chain (e.g., \code{mother} $\to$ \code{oncology} $\to$ \code{genomics}); hard negatives contain identical atomic witems on unlinked rows (unigram logistic AUROC $\approx 0.50$).
+  \item \textbf{Cross-Cutting Zoo ($N=2{,}500$):} Nuisances $Z = (\text{sex}, \text{age}, \text{batch})$ drive the dominant target shift, while the 2-hop subgroup $S^*$ (\code{ears} $\to$ \code{fan\_ratio=high}) is stratified across all eight strata of $Z$ (NMI$(S^*, Z) = 0$).
+  \item \textbf{Actionable vs.\ Passenger ($N=2{,}000$):} An actionable regulator ($c=0.2$) sits alongside correlated high-SNR passengers ($c=2.0$) under \emph{Aligned} (actionable driver causal) and \emph{Surprise} (uncharacterized marker \code{LOC\_unchar\_U} causal) regimes.
+  \item \textbf{Perturbation EMM ($N=2{,}500$):} Centered treatment $T$ yields zero marginal mean shift (unigram WRAcc $\approx 0$), while the causal slope shifts from $\beta_0 = 0.2$ outside $S^*$ to $2.2$ inside a primed NF-$\kappa$B subgroup.
+  \item \textbf{Planted-$K^*$ MDL Robustness ($K^* \in \{0, 1, 2, 3\}$, $N=2{,}500$, $2\%$ noise):} Plants $K^*$ disjoint 1-hop rules with deranged distractors to test whether MDL recovers $\hat{K} = K^*$ given $K_{\max} = 5$.
+\end{itemize}
+
+\paragraph{Real-world datasets and baselines.}
+We evaluate nine real datasets spanning four communities: classic multi-table ILP (\code{Trains}, \code{Mutagenesis-42}, \code{Mutagenesis-188}, \code{Carcinogenesis}~\cite{michalski1980trains,srinivasan1996mutagenesis}), relational data mining (\code{IMDb Top}, 5 tables), noisy non-recursive ILP from Popper (\code{Zendo2-10\%}, 3 tables with $10\%$ label noise~\cite{cropper2021popper}; recursive list-processing benchmarks are omitted as outside conjunctive subgroup discovery), and canonical SSD++/DSSD subgroup benchmarks (\code{Breast Cancer}, \code{Tic-Tac-Toe}, \code{Mushroom}~\cite{vanleeuwen2012dssd,proenca2022robust}). Baselines are \textbf{Wordification ($n=1, 2, 3$) + BeamSD} (WRAcc beam search of width 10, depth 3), \textbf{PropStar (BoW)} (orderless mean-pooled atomic witem neural embeddings), and a \textbf{Hard ILP Filter} baseline dropping high-cost predicates. All synthetic experiments report Mean $\pm$ SD across 3 seeds ($d_{\text{model}}=64$, 4 heads, 2--3 validation-selected restarts with no test peeking); all real datasets use 5-fold stratified CV ($d_{\text{model}}=48$, $L=2$). Every experiment ran on a single 10-core Apple Silicon laptop CPU.
+
+\subsection{Multi-Hop Co-Reference Binding and Architectural Ablations}
+
+Table~\ref{tab:coref} reports soft WRAcc, exact hard-rule WRAcc (evaluating the extracted variable-bound clause via backtracking), and atomic witem Rule Recovery F1 across hop depths $d \in \{1, 2, 3\}$. As predicted by Section~\ref{sec:pre_vs_post}, both unigram Wordification ($n=1$) and PropStar sit at random chance ($\WRAcc \approx 0.00$, AUROC $\approx 0.50$) at every depth because pre-join pooling destroys entity co-reference. Compound Wordification ($n=2$) solves intra-row co-reference ($d=1$) but drops to chance for multi-table joins ($d \ge 2$). In contrast, \SQRT{} solves $d=1$ and $d=2$ with perfect $0.188 \pm 0.000$ soft and hard WRAcc and $1.00 \pm 0.00$ Rule F1, and at $L=4$ solves 3-hop chains ($d=3$) with $0.188 \pm 0.000$ soft WRAcc, $0.155 \pm 0.023$ hard WRAcc, and $0.87 \pm 0.09$ Rule F1---reconstructing exact 3-variable clauses (shown in Section~\ref{sec:rule_extraction}) with $1.000$ soft-to-hard fidelity.
+
+\begin{table}[tb]
+\centering
+\caption{Co-reference binding across hop depths $d \in \{1, 2, 3\}$ (Mean $\pm$ SD, 3 seeds). Soft WRAcc is reported alongside exact extracted Hard-Rule WRAcc (H) and Rule Recovery F1 (or AUROC for black-box PropStar). Theoretical ceiling WRAcc is $0.188$.}
+\label{tab:coref}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccc}
+\toprule
+\textbf{Method} & \textbf{Depth 1} & \textbf{Depth 2} & \textbf{Depth 3} \\
+\midrule
+Wordification ($n=1$) + BeamSD & $-0.003 \pm 0.007$ (F1 $0.00$) & $0.003 \pm 0.009$ (F1 $0.00$) & $0.004 \pm 0.005$ (F1 $0.00$) \\
+Wordification ($n=2$) + BeamSD & $\mathbf{0.188 \pm 0.000}$ (F1 $\mathbf{1.00}$) & $-0.003 \pm 0.009$ (F1 $0.00$) & $-0.002 \pm 0.008$ (F1 $0.00$) \\
+PropStar (BoW Embeddings) & $0.001 \pm 0.003$ (AUC $0.502$) & $0.000 \pm 0.006$ (AUC $0.490$) & $0.003 \pm 0.005$ (AUC $0.508$) \\
+\midrule
+\SQRT{} (Full, $L=1$) & $\mathbf{0.188 \pm 0.000}$ (H $0.188$ / F1 $\mathbf{1.00}$) & $\mathbf{0.188 \pm 0.000}$ (H $0.188$ / F1 $\mathbf{1.00}$) & $0.118 \pm 0.063$ (H $0.094$ / F1 $0.53$) \\
+\SQRT{} (Full, $L=2$) & $\mathbf{0.188 \pm 0.000}$ (H $0.188$ / F1 $\mathbf{1.00}$) & $\mathbf{0.188 \pm 0.000}$ (H $0.188$ / F1 $\mathbf{1.00}$) & $0.087 \pm 0.072$ (H $0.036$ / F1 $0.27$) \\
+\SQRT{} (Full, $L=3$) & $\mathbf{0.188 \pm 0.000}$ (H $0.188$ / F1 $\mathbf{1.00}$) & $\mathbf{0.188 \pm 0.000}$ (H $0.188$ / F1 $\mathbf{1.00}$) & $0.138 \pm 0.070$ (H $0.105$ / F1 $0.60$) \\
+\SQRT{} (Full, $L=4$) & $\mathbf{0.188 \pm 0.000}$ (H $0.188$ / F1 $\mathbf{1.00}$) & $0.133 \pm 0.077$ (H $0.127$ / F1 $0.67$) & $\mathbf{0.188 \pm 0.000}$ (H $\mathbf{0.155}$ / F1 $\mathbf{0.87}$) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Table~\ref{tab:ablations} isolates each architectural ingredient on $d=2$ ($L=2$) and $d=3$ ($L=3$). Three lessons stand out:
+\begin{enumerate}
+  \item \textbf{Schema structure is indispensable:} Removing schema edge biases (\emph{Pure Set}) collapses performance back to chance ($-0.004$ WRAcc, $0.00$ F1).
+  \item \textbf{Strict masking is essential for symbolic fidelity:} Replacing strict masking with an unmasked soft negative bias still achieves $0.188$ soft WRAcc on $d=2$, but its extracted Hard-Rule WRAcc collapses from $0.188$ to $0.057$ (Rule F1 $1.00 \to 0.33$) due to cross-row register laundering.
+  \item \textbf{Dense softmax vs.\ sparse pooling:} Because our monotone witness head and Skolem LGG extractor already enforce witness localization, dense softmax pooling matches $1.5$-Entmax and Sparsemax on $d=2$ ($1.00$ F1) and actually outperforms sparse pooling on $d=3$ at $L=3$ ($0.188$ vs.\ $0.138$ soft WRAcc; $0.87$ vs.\ $0.60$ F1), since dense softmax preserves smooth gradients across 3-hop paths before post-hoc witness extraction.
+\end{enumerate}
+
+\begin{table}[tb]
+\centering
+\caption{Architectural ablations on multi-hop co-reference ($d=2$ with $L=2$; $d=3$ with $L=3$; Mean $\pm$ SD across 3 seeds).}
+\label{tab:ablations}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{3}{c}{\textbf{Depth 2 ($L=2$)}} & \multicolumn{3}{c}{\textbf{Depth 3 ($L=3$)}} \\
+\cmidrule(lr){2-4} \cmidrule(lr){5-7}
+\textbf{Variant} & Soft WRAcc & Hard WRAcc & Rule F1 & Soft WRAcc & Hard WRAcc & Rule F1 \\
+\midrule
+\textbf{Full \SQRT{} (Strict Schema + Entmax)} & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{1.00 \pm 0.00}$ & $0.138 \pm 0.070$ & $0.105 \pm 0.083$ & $0.60 \pm 0.43$ \\
+w/ Soft Edge Bias (Unmasked) & $0.188 \pm 0.000$ & $0.057 \pm 0.093$ & $0.33 \pm 0.47$ & $0.188 \pm 0.000$ & $0.107 \pm 0.083$ & $0.60 \pm 0.43$ \\
+w/o Schema Edge Bias (Pure Set) & $-0.004 \pm 0.004$ & $-0.001 \pm 0.006$ & $0.00 \pm 0.00$ & $-0.005 \pm 0.006$ & $-0.004 \pm 0.001$ & $0.00 \pm 0.00$ \\
+w/ Dense Softmax Pooling & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{1.00 \pm 0.00}$ & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{0.154 \pm 0.024}$ & $\mathbf{0.87 \pm 0.09}$ \\
+w/ Sparsemax ($\alpha=2.0$) & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{1.00 \pm 0.00}$ & $0.136 \pm 0.073$ & $0.106 \pm 0.081$ & $0.60 \pm 0.43$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Differentiable Scientific Language Bias and Causal EMM}
+
+Tables~\ref{tab:zoo} and~\ref{tab:actionable} evaluate our three scientific-bias objectives.
+
+\paragraph{Cross-Cutting Zoo (Table~\ref{tab:zoo}).}
+Unconditioned Wordification and unconditioned \SQRT{} both latch onto the loudest demographic split (\code{elephants.sex\_label=male}, NMI $1.000$ and $0.253$, Rule F1 $0.00$). Residualizing Wordification removes sex dependence but still cannot bind the 2-hop morphological rule (Resid WRAcc $-0.009$, Rule F1 $0.00$). Deconfounded \SQRT{} with shift-invariant logit orthogonality recovers the exact cross-cutting subgroup on every seed (\textbf{Jaccard $= 1.000 \pm 0.000$}, \textbf{Max NMI$(Z) = 0.002 \pm 0.002$}, Rule F1 $= 0.80 \pm 0.00$), extracting \code{exists o1, m1: observations.body\_part(o1)=ears AND fk(o1, m1) AND measurements.level(m1)=high}.
+
+\paragraph{Actionable vs.\ Passenger (Table~\ref{tab:actionable}).}
+In the \emph{Aligned} regime, increasing $\lambda_{\text{cost}}$ from $0$ to $0.03\text{--}0.06$ smoothly steers \SQRT{} away from high-SNR passenger markers (rollout cost $1.522 \to 0.200$, Rule F1 $0.50 \to 1.00$, extracting \code{TF\_driver\_A}). Crucially, in the \emph{Surprise} regime where the domain prior is wrong, Hard ILP filtering collapses ($\WRAcc = 0.018$, F1 $0.44$), whereas soft-cost \SQRT{} ($\lambda_{\text{cost}} = 0.015\text{--}0.03$) overrides the prior and recovers the uncharacterized causal driver \code{LOC\_unchar\_U} ($\WRAcc = 0.134$, F1 $1.00$ at $0.015$).
+
+\paragraph{Perturbation EMM.}
+On the heterogeneous causal response benchmark (where mean $Y$ is identical inside and outside $S^*$), \SQRT{}-EMM achieves \textbf{Jaccard$(S^*) = 1.000 \pm 0.000$}, \textbf{AUROC$(S^*) = 1.000 \pm 0.000$}, test slope shift \textbf{$\Delta\hat{\beta} = 2.001 \pm 0.022$} (true $2.0$, recovering slopes $2.18$ vs.\ $0.16$), and \textbf{Rule F1 $= 0.93 \pm 0.09$}, extracting \code{exists p1: pathways.activity\_state(p1)=primed AND pathways.pathway\_name(p1)=NFkB AND pathways.regulator\_class(p1)=kinase}.
+
+\begin{table}[tb]
+\centering
+\caption{Cross-Cutting Zoo (nuisance-orthogonal characterization; Mean $\pm$ SD, 3 seeds).}
+\label{tab:zoo}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Method} & \textbf{Jaccard($S^*$)} & \textbf{Max NMI($Z$)} & \textbf{Resid WRAcc} & \textbf{Rule F1} \\
+\midrule
+Wordification ($n=2$, Unconditioned) & $0.194 \pm 0.017$ & $1.000 \pm 0.000$ & $0.107 \pm 0.010$ & $0.00 \pm 0.00$ \\
+Wordification ($n=2$, Residualized) & $0.130 \pm 0.023$ & $0.045 \pm 0.057$ & $-0.009 \pm 0.005$ & $0.00 \pm 0.00$ \\
+\SQRT{} (Unconditioned) & $0.211 \pm 0.020$ & $0.253 \pm 0.084$ & $0.121 \pm 0.004$ & $0.00 \pm 0.00$ \\
+\textbf{\SQRT{} (Deconfounded + Logit Orth)} & $\mathbf{1.000 \pm 0.000}$ & $\mathbf{0.002 \pm 0.002}$ & $\mathbf{0.042 \pm 0.003}$ & $\mathbf{0.80 \pm 0.00}$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[tb]
+\centering
+\caption{Actionable vs.\ Passenger soft language bias Pareto sweep across Aligned and Surprise regimes (Mean $\pm$ SD, 3 seeds).}
+\label{tab:actionable}
+\resizebox{0.92\linewidth}{!}{%
+\begin{tabular}{llccc}
+\toprule
+\textbf{Regime} & \textbf{Method / Cost Weight} & \textbf{Test WRAcc} & \textbf{Mean Rollout Cost} & \textbf{Rule F1} \\
+\midrule
+\multirow{5}{*}{Aligned}
+  & Hard ILP Filter & $0.114 \pm 0.004$ & --- & $1.00 \pm 0.00$ \\
+  & \SQRT{} ($\lambda_{\text{cost}}=0.0$) & $0.127 \pm 0.002$ & $1.522 \pm 0.137$ & $0.50 \pm 0.00$ \\
+  & \SQRT{} ($\lambda_{\text{cost}}=0.015$) & $0.124 \pm 0.004$ & $0.290 \pm 0.016$ & $0.50 \pm 0.00$ \\
+  & \SQRT{} ($\lambda_{\text{cost}}=0.03$) & $0.118 \pm 0.005$ & $0.231 \pm 0.044$ & $0.83 \pm 0.24$ \\
+  & \SQRT{} ($\lambda_{\text{cost}}=0.06$) & $0.114 \pm 0.004$ & $\mathbf{0.200 \pm 0.000}$ & $\mathbf{1.00 \pm 0.00}$ \\
+\midrule
+\multirow{5}{*}{Surprise}
+  & Hard ILP Filter (fails) & $0.018 \pm 0.011$ & --- & $0.44 \pm 0.08$ \\
+  & \SQRT{} ($\lambda_{\text{cost}}=0.0$) & $0.134 \pm 0.006$ & $1.650 \pm 0.248$ & $1.00 \pm 0.00$ \\
+  & \SQRT{} ($\lambda_{\text{cost}}=0.015$) & $\mathbf{0.134 \pm 0.006}$ & $0.663 \pm 0.026$ & $\mathbf{1.00 \pm 0.00}$ \\
+  & \SQRT{} ($\lambda_{\text{cost}}=0.03$) & $0.086 \pm 0.062$ & $0.496 \pm 0.210$ & $0.83 \pm 0.24$ \\
+  & \SQRT{} ($\lambda_{\text{cost}}=0.06$) & $0.000 \pm 0.000$ & $0.200 \pm 0.000$ & $0.39 \pm 0.28$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Pattern-Explosion Control via MDL Stopping}
+
+Table~\ref{tab:mdl} tests sequential covering with MDL stopping under budget $K_{\max}=5$ when the true number of planted relational rules varies across $K^* \in \{0, 1, 2, 3\}$. On pure noise ($K^*=0$), \SQRT{}+MDL halts immediately at $\hat{K} = 0.00 \pm 0.00$ across all seeds (zero false discoveries). For $K^*=1$ and $K^*=3$, it discovers the exact number of rules ($\hat{K}=1.00$ and $3.00$) with strong test-set compression ($+258.9$ and $+401.6$ bits), and on $K^*=2$ achieves $1.00 \pm 0.00$ rule-set precision ($\hat{K}=1.67$, F1 $0.89$).
+
+\begin{table}[tb]
+\centering
+\caption{Planted-$K^*$ MDL robustness with search budget $K_{\max}=5$ (Mean $\pm$ SD, 3 seeds).}
+\label{tab:mdl}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{ccccccc}
+\toprule
+\textbf{True $K^*$} & \textbf{Discovered $\hat{K}$} & \textbf{Hard Union WRAcc} & \textbf{Test MDL Gain (bits)} & \textbf{Prec.} & \textbf{Rec.} & \textbf{RuleSet F1} \\
+\midrule
+0 & $\mathbf{0.00 \pm 0.00}$ & $0.000 \pm 0.000$ & $0.0 \pm 0.0$ & $1.00 \pm 0.00$ & $1.00 \pm 0.00$ & $\mathbf{1.00 \pm 0.00}$ \\
+1 & $\mathbf{1.00 \pm 0.00}$ & $0.112 \pm 0.003$ & $+258.9 \pm 9.5$ & $1.00 \pm 0.00$ & $1.00 \pm 0.00$ & $\mathbf{1.00 \pm 0.00}$ \\
+2 & $1.67 \pm 0.47$ & $0.153 \pm 0.042$ & $+314.7 \pm 117.3$ & $1.00 \pm 0.00$ & $0.83 \pm 0.24$ & $0.89 \pm 0.16$ \\
+3 & $\mathbf{3.00 \pm 0.00}$ & $0.187 \pm 0.051$ & $+401.6 \pm 91.3$ & $0.89 \pm 0.16$ & $0.89 \pm 0.16$ & $0.89 \pm 0.16$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.92\linewidth]{figures/fig4_real_benchmarks_wracc.pdf}
+  \caption{Test WRAcc (Mean $\pm$ SD across 5-fold CV) comparing Wordification ($n=1, 2$), PropStar, and \SQRT{} across nine relational, Popper, and SSD++/DSSD benchmarks.}
+  \label{fig:real}
+\end{figure}
+
+\subsection{Real-World Relational and Subgroup Benchmarks}
+
+Table~\ref{tab:real} and Figure~\ref{fig:real} compare \SQRT{} against Wordification ($n=1, 2$) and PropStar across all nine real benchmarks. The results reveal a clean, honest regime boundary governed by sample size $N$:
+\begin{itemize}
+  \item \textbf{Medium-to-large datasets ($N \ge 500$):} \SQRT{} beats every baseline on \code{Breast Cancer} ($0.211$ vs.\ $0.150$ Wordification, $0.201$ PropStar), \code{Tic-Tac-Toe} ($0.219$ vs.\ $0.070$; AUROC $0.998$), and \code{Mushroom} (theoretical ceiling $\WRAcc = 0.250$, AUROC $1.000$). \SQRT{}+MDL extracts compact sets: 1 rule on \code{Breast Cancer} (\code{worst\_area=q3}, $+50.6$ bits), 1 on \code{Tic-Tac-Toe} (\code{pos\_4=x}, $+2.6$ bits), and 2 on \code{Mushroom} (\code{bruises=f, gill\_attachment=f, gill\_spacing=c} plus \code{odor=f}, $+1{,}189.1$ bits, Hard Union WRAcc $0.209$).
+  \item \textbf{Tiny ILP/relational datasets ($N \le 200$):} On \code{Trains} ($N=20$, 12 training rows/fold), \code{Mutagenesis-42} ($N=42$), \code{IMDb Top} ($N=166$), and \code{Zendo2-10\%} ($N=200$), discrete Wordification has lower WRAcc variance than a neural Transformer trained on tens of examples, though \SQRT{} still achieves the highest AUROC on \code{Mutagenesis-188} ($0.934$) and \code{Zendo2-10\%} ($0.783$) and beats PropStar on 7 of 9 datasets. On these tiny datasets, requiring a separate $15\%$ validation split ($3\text{--}49$ rows) to pay MDL's full model-bit cost caused MDL to return $\hat{K}=0$, indicating that small-$N$ MDL stopping should score directly on the training set as in SSD++~\cite{proenca2022robust}.
+\end{itemize}
+
+\begin{table}[tb]
+\centering
+\caption{5-fold cross-validation across nine real relational, Popper, and SSD++/DSSD benchmarks (Test WRAcc Mean $\pm$ SD, with AUROC in parentheses).}
+\label{tab:real}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Dataset} & $N$ & \textbf{W($n=1$)} & \textbf{W($n=2$)} & \textbf{PropStar (AUC)} & \textbf{\SQRT{} (no bias)} & \textbf{\SQRT{} Full (AUC)} \\
+\midrule
+Trains & 20 & $\mathbf{0.150 \pm 0.094}$ & $0.025 \pm 0.094$ & $0.100 \pm 0.094$ ($0.950$) & $0.100 \pm 0.094$ & $0.050 \pm 0.203$ ($0.650$) \\
+Mutag-42 & 42 & $\mathbf{0.071 \pm 0.060}$ & $\mathbf{0.071 \pm 0.060}$ & $0.030 \pm 0.059$ ($0.821$) & $0.035 \pm 0.094$ & $0.050 \pm 0.044$ ($0.757$) \\
+Mutag-188 & 188 & $0.168 \pm 0.017$ & $0.168 \pm 0.017$ & $0.150 \pm 0.028$ ($0.923$) & $\mathbf{0.181 \pm 0.018}$ & $0.161 \pm 0.036$ ($\mathbf{0.934}$) \\
+Carcinog. & 329 & $-0.006 \pm 0.022$ & $0.000 \pm 0.023$ & $0.035 \pm 0.026$ ($0.603$) & $\mathbf{0.045 \pm 0.031}$ & $0.025 \pm 0.030$ ($0.589$) \\
+IMDb Top & 166 & $\mathbf{0.112 \pm 0.020}$ & $\mathbf{0.112 \pm 0.020}$ & $0.095 \pm 0.024$ ($0.912$) & $0.098 \pm 0.013$ & $0.097 \pm 0.024$ ($0.863$) \\
+Zendo2-10\% & 200 & $\mathbf{0.150 \pm 0.018}$ & $\mathbf{0.150 \pm 0.018}$ & $0.081 \pm 0.057$ ($0.740$) & $0.079 \pm 0.053$ & $0.085 \pm 0.046$ ($\mathbf{0.783}$) \\
+Breast Ca. & 569 & $0.150 \pm 0.005$ & $0.150 \pm 0.005$ & $0.201 \pm 0.008$ ($0.986$) & $\mathbf{0.211 \pm 0.009}$ & $\mathbf{0.211 \pm 0.007}$ ($\mathbf{0.986}$) \\
+Tic-Tac-Toe & 958 & $0.070 \pm 0.017$ & $0.070 \pm 0.017$ & $0.217 \pm 0.004$ ($0.998$) & $0.209 \pm 0.016$ & $\mathbf{0.219 \pm 0.004}$ ($\mathbf{0.998}$) \\
+Mushroom & 8124 & $0.194 \pm 0.004$ & $0.194 \pm 0.004$ & $0.249 \pm 0.000$ ($1.000$) & $\mathbf{0.250 \pm 0.000}$ & $\mathbf{0.250 \pm 0.000}$ ($\mathbf{1.000}$) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Computational and Memory Scaling}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.84\linewidth]{figures/fig1_distractor_scaling.pdf}\\[2pt]
+  \includegraphics[width=0.84\linewidth]{figures/fig2_size_and_rules_scaling.pdf}
+  \caption{Comparative scaling against Wordification ($n=1,2,3$) and PropStar. \emph{Top row:} distractor attributes $C \in [2, 24]$ ($N=1{,}000$)---combinatorial feature blowup, peak RAM (log MB), and runtime. \emph{Bottom row:} dataset size $N \in [500, 10{,}000]$ (linear $O(N)$ time and $4.2\times$ lower RAM than Wordification $n=2$) and rule-budget control on Planted $K^*=2$, where \SQRT{}+MDL halts at $\hat{K}=2$.}
+  \label{fig:scaling}
+\end{figure}
+
+Figure~\ref{fig:scaling} quantifies runtime, peak Python memory (\texttt{tracemalloc}), and vocabulary size across three axes: (1)~\emph{Distractor attributes} ($C = 2 \to 24$, $N=1{,}000$): Wordification ($n=3$) explodes to \textbf{$201{,}983$ features} and \textbf{$459.1$\,MB} RAM ($n=2$: $5{,}919$ / $76.2$\,MB), while \SQRT{} stays linear at \textbf{$110$ atomic tokens} and \textbf{$12.2$\,MB} ($38\times$ less RAM than $n=3$). (2)~\emph{Dataset size} ($N = 500 \to 10{,}000$): \SQRT{} scales linearly as $O(N)$ in time ($5.1\text{s} \to 92.6\text{s}$ on CPU) and RAM ($1.5 \to 25.1$\,MB---$4.2\times$ less than Wordification $n=2$ at $106.4$\,MB). (3)~\emph{Rule budget} ($K_{\max} = 1 \to 5$ on Planted $K^*=2$): both Wordification ($n=2$) covering and Fixed-$K$ \SQRT{} emit spurious rules up to $K_{\max}=5$, whereas \SQRT{}+MDL halts at $\hat{K}=2$, keeping rule count and runtime flat for all $K_{\max} \ge 3$.
+
+% ============================================================================
+\section{Discussion, Limitations, and Conclusion}
+\label{sec:conclusion}
+
+Viewing Transformers through the lens of propositionalization and dyadic predicate invention pinpoints why bag-of-witems embeddings fail on relational co-reference (pre-join existential projection) and yields concrete design requirements for interpretable neural subgroup discovery. Two empirical lessons stood out: (1) strict schema masking is essential not merely for predictive accuracy, but to stop attention heads from laundering witness signals onto unlinked tokens during rule extraction; and (2) shift-invariant logit orthogonality prevents nuisance-invariance penalties from collapsing subgroup membership to zero.
+
+\paragraph{Limitations.}
+Four limitations point to clear future work: (1)~\emph{Small-$N$ variance:} on tiny ILP datasets ($N \le 200$), symbolic search exhibits lower variance than gradient-trained attention, and holdout-validated MDL is overly conservative (favoring training-only MDL as in SSD++). (2)~\emph{Numeric discretization:} continuous columns are currently quantile-binned; learnable numeric threshold tokens would enable continuous interval discovery. (3)~\emph{Non-recursive scope:} \SQRT{} targets bounded-depth conjunctive subgroups rather than general recursive programs~\cite{cropper2021popper}. (4)~\emph{Neighborhood size:} $O(m^2)$ self-attention scales smoothly to $m \le 300$ (up to $836$ in \code{Carcinogenesis}) on CPU, while dense hub graphs would benefit from block-schema sparse attention.
+
+\paragraph{Conclusion.}
+We introduced \SQRT{}, bridging Wordification, PropStar, Metagol-style dyadic predicate invention, and MDL-regularized subgroup discovery. By preserving entity co-reference via strict schema-masked self-attention, enforcing monotone existential pooling, encoding domain pertinence as differentiable language bias, and extracting explicit variable-bound clauses via Neural Skolem Witnesses, \SQRT{} scales relational subgroup discovery beyond combinatorial propositionalization while keeping discovered subpopulations transparent and scientifically auditable.
+
+\let\oldthebibliography\thebibliography
+\renewcommand{\thebibliography}[1]{%
+  \oldthebibliography{#1}%
+  \setlength{\itemsep}{1pt plus 0.5pt}%
+  \setlength{\parskip}{0pt}%
+}
+\bibliographystyle{splncs04}
+\bibliography{references}
+
+\end{document}
