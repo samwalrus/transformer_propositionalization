@@ -55,7 +55,7 @@ class TestClassicPreprocessing(unittest.TestCase):
         self.assertEqual(list(df.columns), ["drug_id", "class"])
         self.assertEqual(len(df), 3)
         self.assertEqual(df["drug_id"].tolist(), ["d1", "d2", "d3"])
-        self.assertIsNone(df["class"].iloc[2])
+        self.assertTrue(pd.isna(df["class"].iloc[2]))
 
     def test_discretize_numeric_columns(self) -> None:
         df = pd.DataFrame({"x": [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0], "const": [1.0] * 8})

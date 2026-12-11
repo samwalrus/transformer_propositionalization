@@ -29,12 +29,21 @@ transformer_propositionalization/
 │   │       ├── crosscutting.py  # Sim 1: Cross-cutting zoo (nuisance-orthogonal subgroup)
 │   │       ├── actionable.py    # Sim 2: Actionable vs. passenger (Regime A aligned & B surprise)
 │   │       └── perturbation.py  # Sim 4: Perturbation EMM (zero mean shift, causal slope shift)
+│   ├── models/
+│   │   ├── sparse_attn.py       # Exact differentiable Sparsemax (alpha=2) & 1.5-Entmax
+│   │   ├── sqrt.py              # SQRT: relational edge-bias encoder + sparse subgroup queries
+│   │   ├── losses.py            # Differentiable WRAcc, nuisance-orthogonal, EMM & cost losses
+│   │   └── rule_extraction.py   # Deterministic post-hoc symbolic rule extraction via rollout
+│   ├── baselines/
+│   │   └── methods.py           # Wordification (n=1,2) + Beam SD & PropStar BoW embeddings
+│   ├── train.py                 # End-to-end training & evaluation with length-bucketed batching
 │   └── metrics/
 │       └── subgroup.py          # WRAcc, AUROC, NMI, Jaccard, Rule F1, leakage checks
 ├── scripts/
 │   ├── generate_synthetic.py    # Generate all synthetic benchmark datasets + serialized caches
 │   ├── prepare_classic.py       # Download, convert & serialize classic ILP/relational datasets
-│   └── verify_benchmarks.py     # Falsifiable guardrail & zero-marginal-leakage verification
+│   ├── verify_benchmarks.py     # Falsifiable guardrail & zero-marginal-leakage verification
+│   └── run_experiments.py       # Pilot benchmark runner (synthetic & classic CV suites)
 ├── tests/                       # Unit & statistical property tests
 ├── configs/                     # Experiment & Falcon HPC Slurm configs (upcoming)
 ├── data/                        # Generated & downloaded datasets (gitignored)
@@ -58,13 +67,19 @@ PYTHONPATH=src python3 scripts/verify_benchmarks.py --data-dir data/generated
 Download, convert, and serialize the classic relational benchmarks (`trains`, `mutagenesis_188`, `mutagenesis_42`, `carcinogenesis`) into `data/classic/`:
 
 ```bash
-PYTHONPATH=src python3 scripts/prepare_classic.py --raw-dir data/raw/classic --output-dir data/classic
+.venv/bin/python scripts/prepare_classic.py --raw-dir data/raw/classic --output-dir data/classic
 ```
 
-Run unit tests:
+Run the SQRT vs. baseline experiments on the synthetic and classic benchmark suites:
 
 ```bash
-PYTHONPATH=src python3 -m unittest discover -s tests -v
+.venv/bin/python scripts/run_experiments.py --suite all --epochs 45 --output results/pilot_results.json
+```
+
+Run the full unit test suite (including `torch.autograd.gradcheck` on Sparsemax and 1.5-Entmax):
+
+```bash
+.venv/bin/pytest -v
 ```
 
 ## Recommended Python Environment (for PyTorch training & Falcon HPC)

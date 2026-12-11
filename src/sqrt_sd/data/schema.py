@@ -28,6 +28,7 @@ class TableSpec:
     name: str
     primary_key: str
     feature_columns: List[str] = field(default_factory=list)
+    cost_column: Optional[str] = None
 
 
 @dataclass

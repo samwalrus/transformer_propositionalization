@@ -105,14 +105,14 @@ def generate_actionable_vs_passenger(
             "AND molecular_events.state(e)=active"
         )
 
-    # Register per-witem costs (low cost for actionable markers, high cost for passengers/unchar)
+    # Register per-witem costs: low cost for actionable markers, high cost for passengers/unchar,
+    # and neutral low cost for shared state tokens so the cost prior strictly scores marker choice.
     feature_costs[format_atomic_witem("molecular_events", "marker", "TF_driver_A")] = actionable_cost
-    feature_costs[format_atomic_witem("molecular_events", "category", "actionable")] = actionable_cost
+    feature_costs[format_atomic_witem("molecular_events", "state", "active")] = actionable_cost
+    feature_costs[format_atomic_witem("molecular_events", "state", "inactive")] = actionable_cost
     for j in range(n_passengers):
         feature_costs[format_atomic_witem("molecular_events", "marker", f"PASSENGER_{j}")] = passenger_cost
     feature_costs[format_atomic_witem("molecular_events", "marker", "LOC_unchar_U")] = passenger_cost
-    feature_costs[format_atomic_witem("molecular_events", "category", "passenger")] = passenger_cost
-    feature_costs[format_atomic_witem("molecular_events", "category", "uncharacterized")] = passenger_cost
 
     # Background noise markers (half actionable low-cost, half passenger high-cost)
     noise_names = [f"BG_ACT_{j}" if j % 2 == 0 else f"BG_PASS_{j}" for j in range(n_noise_markers)]
@@ -141,6 +141,7 @@ def generate_actionable_vs_passenger(
         order = rng.permutation(len(records))
         for idx in order:
             cat, mname, st = records[int(idx)]
+            ent_cost = actionable_cost if cat == "actionable" else passenger_cost
             event_rows.append(
                 {
                     "event_id": event_id,
@@ -148,6 +149,7 @@ def generate_actionable_vs_passenger(
                     "category": cat,
                     "marker": mname,
                     "state": st,
+                    "entity_cost": ent_cost,
                 }
             )
             event_id += 1
@@ -163,7 +165,8 @@ def generate_actionable_vs_passenger(
             "molecular_events": TableSpec(
                 name="molecular_events",
                 primary_key="event_id",
-                feature_columns=["category", "marker", "state"],
+                feature_columns=["marker", "state"],
+                cost_column="entity_cost",
             ),
         },
         foreign_keys=[

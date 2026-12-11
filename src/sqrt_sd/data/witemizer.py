@@ -286,6 +286,7 @@ def serialize_relational_dataset(
             spec = schema.tables[tbl_name]
             row = row_by_pk[tbl_name][pk_val]
             tbl_id = table_to_id[tbl_name]
+            row_cost = float(row[spec.cost_column]) if spec.cost_column and spec.cost_column in row else None
             for col in spec.feature_columns:
                 val = row[col]
                 # Skip missing values cleanly
@@ -301,7 +302,9 @@ def serialize_relational_dataset(
                 e_ids.append(local_eid)
                 t_ids.append(tbl_id)
                 hops.append(hop)
-                costs.append(schema.get_witem_cost(tbl_name, col, witem))
+                costs.append(
+                    row_cost if row_cost is not None else schema.get_witem_cost(tbl_name, col, witem)
+                )
 
         m = len(tok_ids)
         e_arr = np.asarray(e_ids, dtype=np.int32)
