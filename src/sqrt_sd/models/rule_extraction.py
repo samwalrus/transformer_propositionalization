@@ -66,6 +66,64 @@ class RelationalClause:
                     parts.append(f"fk({v}, {u})")
         return var_prefix + " AND ".join(parts)
 
+    def format_prolog(
+        self,
+        head_name: str = "subgroup_1",
+        target_var: str = "X",
+        target_table: Optional[str] = None,
+    ) -> str:
+        """Render the clause as a standard Prolog / Datalog rule with invented head predicate.
+
+        Variables appearing only in the body (e.g., R1, W1, P1) are implicitly existentially
+        quantified in Prolog/Datalog, matching Metagol and RSD conventions:
+            subgroup_1(X) :- has_relatives(X, R1), relatives_role(R1, mother), ...
+        """
+        if not self.atom_literals:
+            return f"{head_name}({target_var}) :- false."
+
+        var_map = {v: v.upper() for v in self.variables}
+        body: List[str] = []
+        emitted_links = set()
+        seen_vars = set()
+
+        # Connect root non-target witness variable(s) to the target variable X
+        child_vars = set()
+        for u, v, etype in self.fk_links:
+            child_vars.add(v if etype == EDGE_FK_PARENT_TO_CHILD else u)
+        roots = [v for v in self.variables if v not in child_vars]
+        if not roots and self.variables:
+            roots = [self.variables[0]]
+
+        for r in roots:
+            tbl = self.var_tables.get(r, "entity")
+            if target_table is not None and tbl == target_table:
+                var_map[r] = target_var
+            else:
+                body.append(f"has_{tbl}({target_var}, {var_map[r]})")
+
+        for var, tbl, col, val, _ in self.atom_literals:
+            if var not in seen_vars:
+                for u, v, etype in self.fk_links:
+                    key = (u, v, etype)
+                    if key in emitted_links:
+                        continue
+                    if (u in seen_vars and v == var) or (v in seen_vars and u == var):
+                        p, c = (u, v) if etype == EDGE_FK_PARENT_TO_CHILD else (v, u)
+                        c_tbl = self.var_tables.get(c, "child")
+                        body.append(f"has_{c_tbl}({var_map[p]}, {var_map[c]})")
+                        emitted_links.add(key)
+                seen_vars.add(var)
+            body.append(f"{tbl}_{col}({var_map[var]}, {val})")
+
+        for u, v, etype in self.fk_links:
+            key = (u, v, etype)
+            if key not in emitted_links:
+                p, c = (u, v) if etype == EDGE_FK_PARENT_TO_CHILD else (v, u)
+                c_tbl = self.var_tables.get(c, "child")
+                body.append(f"has_{c_tbl}({var_map[p]}, {var_map[c]})")
+
+        return f"{head_name}({target_var}) :- " + ", ".join(body) + "."
+
 
 @dataclass
 class ExtractedRule:

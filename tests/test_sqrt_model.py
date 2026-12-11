@@ -215,6 +215,13 @@ def test_variable_bound_clause_evaluation_on_2hop_chain() -> None:
         fk_links=[("r1", "w1", EDGE_FK_PARENT_TO_CHILD)],
     )
     assert "fk(r1, w1)" in clause.format_clause()
+    prolog = clause.format_prolog(head_name="subgroup_1", target_var="X")
+    assert prolog.startswith("subgroup_1(X) :- ")
+    assert "has_relatives(X, R1)" in prolog
+    assert "relatives_role(R1, mother)" in prolog
+    assert "has_workplaces(R1, W1)" in prolog
+    assert "workplaces_org_type(W1, hospital)" in prolog
+    assert prolog.endswith(".")
     matched = evaluate_relational_clause(
         clause, ser.vocab, ser.token_ids, ser.entity_ids, ser.edge_matrix, ser.attention_mask
     )
