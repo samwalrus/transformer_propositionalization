@@ -8,7 +8,12 @@ import json
 from pathlib import Path
 from typing import Dict, List
 
-from sqrt_sd.data.classic.loaders import CLASSIC_DATASETS, prepare_classic_dataset
+from sqrt_sd.data.classic import (
+    ALL_REAL_DATASETS,
+    CLASSIC_DATASETS,
+    prepare_classic_dataset,
+    prepare_extra_dataset,
+)
 from sqrt_sd.data.witemizer import serialize_relational_dataset, wordification_feature_matrix
 from sqrt_sd.metrics.subgroup import fit_l2_logistic_cv
 
@@ -18,11 +23,12 @@ def main() -> None:
     parser.add_argument(
         "--datasets",
         nargs="+",
-        default=list(CLASSIC_DATASETS),
-        choices=list(CLASSIC_DATASETS),
-        help="Classic datasets to prepare.",
+        default=list(ALL_REAL_DATASETS),
+        choices=list(ALL_REAL_DATASETS),
+        help="Real/classic datasets to prepare.",
     )
     parser.add_argument("--raw-dir", type=Path, default=Path("data/raw/classic"))
+    parser.add_argument("--extra-raw-dir", type=Path, default=Path("data/raw/extra"))
     parser.add_argument("--output-dir", type=Path, default=Path("data/classic"))
     parser.add_argument("--n-bins", type=int, default=4, help="Quantile bins for numeric attributes.")
     parser.add_argument("--max-hops", type=int, default=3, help="Max FK BFS hops for serialization.")
@@ -38,12 +44,20 @@ def main() -> None:
     manifest: List[Dict[str, object]] = []
 
     for name in args.datasets:
-        ds = prepare_classic_dataset(
-            name=name,
-            raw_dir=args.raw_dir,
-            n_bins=args.n_bins,
-            force_download=args.force_download,
-        )
+        if name in CLASSIC_DATASETS:
+            ds = prepare_classic_dataset(
+                name=name,
+                raw_dir=args.raw_dir,
+                n_bins=args.n_bins,
+                force_download=args.force_download,
+            )
+        else:
+            ds = prepare_extra_dataset(
+                name=name,
+                raw_dir=args.extra_raw_dir,
+                n_bins=args.n_bins,
+                force_download=args.force_download,
+            )
         if args.download_only:
             print(f"[DOWNLOADED] {name} -> {args.raw_dir / name}")
             continue
@@ -89,9 +103,18 @@ def main() -> None:
     if args.download_only:
         return
     manifest_path = args.output_dir / "manifest.json"
+    merged: Dict[str, Dict[str, object]] = {}
+    if manifest_path.exists():
+        for existing in json.loads(manifest_path.read_text(encoding="utf-8")):
+            merged[str(existing["name"])] = existing
+    for entry in manifest:
+        merged[str(entry["name"])] = entry
+    ordered = [merged[k] for k in ALL_REAL_DATASETS if k in merged] + [
+        v for k, v in merged.items() if k not in ALL_REAL_DATASETS
+    ]
     with manifest_path.open("w", encoding="utf-8") as fh:
-        json.dump(manifest, fh, indent=2)
-    print(f"\nSaved {len(manifest)} classic benchmarks and manifest to {manifest_path}")
+        json.dump(ordered, fh, indent=2)
+    print(f"\nSaved {len(manifest)} benchmarks ({len(ordered)} total in manifest) to {manifest_path}")
 
 
 if __name__ == "__main__":

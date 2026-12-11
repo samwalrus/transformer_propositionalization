@@ -23,7 +23,8 @@ transformer_propositionalization/
 │   │   ├── witemizer.py         # Atomic entity-indexed witems + R_ij edge bias + Wordification
 │   │   ├── classic/
 │   │   │   ├── preprocessing.py # RDM CSV parser, MySQL dump parser, quantile discretizer
-│   │   │   └── loaders.py       # Trains, Mutagenesis 188, Mutagenesis 42, Carcinogenesis (PTE)
+│   │   │   ├── loaders.py       # Trains, Mutagenesis 188/42, Carcinogenesis (PTE)
+│   │   │   └── extra_loaders.py # Popper/RDM (IMDB Top, Zendo2 Noisy) & SSD++/DSSD (Breast Cancer, Tic-Tac-Toe, Mushroom)
 │   │   └── synthetic/
 │   │       ├── coreference.py   # Sim 3: Co-reference binding ("mother who is a doctor", d=1..3)
 │   │       ├── crosscutting.py  # Sim 1: Cross-cutting zoo (nuisance-orthogonal subgroup)
@@ -44,15 +45,20 @@ transformer_propositionalization/
 │       └── subgroup.py          # WRAcc, AUROC, NMI, Jaccard, Rule F1, leakage checks
 ├── scripts/
 │   ├── generate_synthetic.py    # Generate all synthetic benchmark datasets + serialized caches
-│   ├── prepare_classic.py       # Download, convert & serialize classic ILP/relational datasets
+│   ├── prepare_classic.py       # Download, convert & serialize all 9 real benchmarks
 │   ├── verify_benchmarks.py     # Falsifiable guardrail & zero-marginal-leakage verification
 │   ├── run_experiments.py       # Pilot benchmark runner (synthetic & classic CV suites)
 │   ├── run_dssd_demo.py         # DSSD overlap_gamma sweep & variable-bound clause verification
-│   └── run_robustness_sim.py    # Planted-K* MDL robustness simulation (pattern-explosion control)
+│   ├── run_robustness_sim.py    # Planted-K* MDL robustness simulation (pattern-explosion control)
+│   ├── run_scaling_benchmark.py # Comparative time, peak RAM & vocab scaling vs. C, N, K_max
+│   ├── plot_scaling.py          # Generate PNG + PDF comparative scaling figures
+│   ├── run_sweep_task.py        # Self-contained single-task worker (Slurm or local)
+│   ├── run_local_sweep.py       # Resumable multi-process local runner for MacBook/workstation
+│   └── aggregate_results.py     # Aggregate sweep JSONs into Mean ± SD Markdown tables
 ├── tests/                       # Unit & statistical property tests
-├── configs/                     # Experiment & Falcon HPC Slurm configs (upcoming)
+├── configs/                     # Optional Falcon HPC Slurm scripts
 ├── data/                        # Generated & downloaded datasets (gitignored)
-└── paper/                       # Manuscript drafts & figures (upcoming)
+└── results/                     # Sweep JSONs, tables, and scaling figures (gitignored)
 ```
 
 ## Quick Start
@@ -69,16 +75,27 @@ Run the guardrail and statistical leakage verification suite:
 PYTHONPATH=src python3 scripts/verify_benchmarks.py --data-dir data/generated
 ```
 
-Download, convert, and serialize the classic relational benchmarks (`trains`, `mutagenesis_188`, `mutagenesis_42`, `carcinogenesis`) into `data/classic/`:
+Download, convert, and serialize all 9 real benchmarks (`trains`, `mutagenesis_188`, `mutagenesis_42`, `carcinogenesis`, `imdb_top`, `zendo2_noisy`, `breast_cancer`, `tic_tac_toe`, `mushroom`) into `data/classic/`:
 
 ```bash
 .venv/bin/python scripts/prepare_classic.py --raw-dir data/raw/classic --output-dir data/classic
 ```
 
-Run the SQRT vs. baseline experiments on the synthetic and classic benchmark suites:
+Run the comparative scaling benchmark (runtime, peak RAM, feature blowup vs. distractors $C$, size $N$, and rule budget $K_{\max}$) and generate PNG/PDF plots:
 
 ```bash
-.venv/bin/python scripts/run_experiments.py --suite all --epochs 45 --output results/pilot_results.json
+PYTHONPATH=. .venv/bin/python scripts/run_scaling_benchmark.py --output results/scaling_benchmark.json --threads 4
+PYTHONPATH=. .venv/bin/python scripts/plot_scaling.py --input results/scaling_benchmark.json --out-dir results/figures
+```
+
+Run the resumable local parallel sweep on your laptop (automatically skips finished tasks if stopped and restarted):
+
+```bash
+# Fast suite (3 seeds synthetic + 5-fold CV & MDL sets across all 9 real datasets):
+PYTHONPATH=. .venv/bin/python scripts/run_local_sweep.py --mode fast --workers 4 --threads 2
+
+# Full paper suite (5 seeds synthetic + 10-fold CV across real datasets):
+PYTHONPATH=. .venv/bin/python scripts/run_local_sweep.py --mode full --workers 4 --threads 2
 ```
 
 Run the full unit test suite (including `torch.autograd.gradcheck` on Sparsemax and 1.5-Entmax):

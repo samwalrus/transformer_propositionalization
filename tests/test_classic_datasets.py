@@ -80,7 +80,13 @@ class TestPreparedClassicDatasets(unittest.TestCase):
             "mutagenesis_188": 188,
             "mutagenesis_42": 42,
             "carcinogenesis": 329,
+            "imdb_top": 166,
+            "zendo2_noisy": 200,
+            "breast_cancer": 569,
+            "tic_tac_toe": 958,
+            "mushroom": 8124,
         }
+        multi_table = {"mutagenesis_188", "mutagenesis_42", "carcinogenesis", "imdb_top", "zendo2_noisy"}
         for name, expected_n in expected_counts.items():
             ser_dir = self.CLASSIC_ROOT / name / "serialized"
             if not ser_dir.exists():
@@ -95,10 +101,17 @@ class TestPreparedClassicDatasets(unittest.TestCase):
             e0 = ser.edge_matrix[0, :m0, :m0]
             self.assertTrue(np.all(np.diag(e0) == EDGE_SELF))
             self.assertIn(EDGE_SAME_ENTITY, e0)
-            if name != "trains":
-                # Multi-hop molecule/drug graphs must have FK links (atom <-> bond, molecule <-> atom)
+            if name in multi_table:
                 self.assertIn(EDGE_FK_PARENT_TO_CHILD, e0)
                 self.assertIn(EDGE_FK_CHILD_TO_PARENT, e0)
+
+    def test_load_breast_cancer_loader(self) -> None:
+        from sqrt_sd.data.classic.extra_loaders import load_breast_cancer
+
+        ds = load_breast_cancer()
+        self.assertEqual(len(ds.tables["patients"]), 569)
+        self.assertEqual(ds.schema.target_table, "patients")
+        self.assertEqual(ds.schema.target_column, "y")
 
 
 if __name__ == "__main__":

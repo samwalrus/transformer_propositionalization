@@ -126,10 +126,21 @@ def main() -> None:
                 classic[(ds_name, mname)].append(mdict)
 
     if classic:
-        lines.append("## Table 2: Classic Relational Benchmarks (5-fold Trains, 10-fold Others)\n")
-        lines.append("| Dataset | W(n=1) WRAcc | W(n=2) WRAcc | PropStar WRAcc (AUC) | SQRT (no bias) WRAcc | **SQRT (Full) WRAcc (AUC / Hard)** |")
-        lines.append("| :--- | :---: | :---: | :---: | :---: | :---: |")
-        for ds_name in ("trains", "mutagenesis_42", "mutagenesis_188", "carcinogenesis"):
+        lines.append("## Table 2: Real Benchmarks — Relational, Popper & SSD++/DSSD (Cross-Validation)\n")
+        lines.append("| Dataset | Folds | W(n=1) WRAcc | W(n=2) WRAcc | PropStar WRAcc (AUC) | SQRT (no bias) WRAcc | **SQRT (Full) WRAcc (AUC / Hard)** |")
+        lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: |")
+        all_real_order = (
+            "trains",
+            "mutagenesis_42",
+            "mutagenesis_188",
+            "carcinogenesis",
+            "imdb_top",
+            "zendo2_noisy",
+            "breast_cancer",
+            "tic_tac_toe",
+            "mushroom",
+        )
+        for ds_name in all_real_order:
             if not classic[(ds_name, "sqrt_full")]:
                 continue
             w1 = classic[(ds_name, "wordification_n1")]
@@ -138,10 +149,44 @@ def main() -> None:
             nb = classic[(ds_name, "sqrt_no_edge_bias")]
             sf = classic[(ds_name, "sqrt_full")]
             lines.append(
-                f"| **{ds_name}** | {_fmt([m['test_wracc'] for m in w1])} | {_fmt([m['test_wracc'] for m in w2])} | "
+                f"| **{ds_name}** | {len(sf)} | {_fmt([m['test_wracc'] for m in w1])} | {_fmt([m['test_wracc'] for m in w2])} | "
                 f"{_fmt([m['test_wracc'] for m in ps])} ({_fmt([m['test_auroc'] for m in ps])}) | "
                 f"{_fmt([m['test_wracc'] for m in nb])} | "
                 f"**{_fmt([m['test_wracc'] for m in sf])}** ({_fmt([m['test_auroc'] for m in sf])} / H {_fmt([m['test_hard_rule_wracc'] for m in sf])}) |"
+            )
+        lines.append("")
+
+    # ------------------------------------------------------------------
+    # Table 2b: Real-Dataset MDL Subgroup Set Discovery (Discovered K_hat)
+    # ------------------------------------------------------------------
+    real_mdl = {
+        r["spec"]["dataset"]: r["result"]["sqrt_mdl_set"]
+        for r in records
+        if r["spec"]["group"] == "real_mdl_set"
+    }
+    if real_mdl:
+        lines.append("## Table 2b: Real-Dataset MDL Subgroup Set Discovery ($K_{\\max}=5$)\n")
+        lines.append("| Dataset | Discovered $\\hat{K}$ | Hard Union WRAcc | Test MDL Gain (bits) | Top Extracted Rule |")
+        lines.append("| :--- | :---: | :---: | :---: | :--- |")
+        for ds_name in (
+            "trains",
+            "mutagenesis_188",
+            "carcinogenesis",
+            "imdb_top",
+            "zendo2_noisy",
+            "breast_cancer",
+            "tic_tac_toe",
+            "mushroom",
+        ):
+            m = real_mdl.get(ds_name)
+            if not m:
+                continue
+            top_rule = m["all_subgroups"][0].get("clause", "<EMPTY>") if m.get("all_subgroups") else "<EMPTY>"
+            if len(top_rule) > 85:
+                top_rule = top_rule[:82] + "..."
+            lines.append(
+                f"| **{ds_name}** | {m['num_subgroups_found']} | {m['set_hard_union_wracc']:.3f} | "
+                f"{m['test_mdl_compression_gain_bits']:+.1f} | `{top_rule}` |"
             )
         lines.append("")
 

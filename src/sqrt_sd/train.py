@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence
 
@@ -678,6 +679,8 @@ def train_dssd_subgroup_set(
 
     stopped_early = False
     stop_reason = "reached_max_subgroups"
+    t_loop_start = time.perf_counter()
+    round_history: List[Dict[str, object]] = []
 
     for k in range(num_subgroups):
         m_cfg = copy.deepcopy(base_model_cfg)
@@ -765,6 +768,14 @@ def train_dssd_subgroup_set(
         if not accepted_round:
             stopped_early = True
             stop_reason = last_reason or f"mdl_rejected_round_{k+1}"
+            round_history.append(
+                {
+                    "round": k + 1,
+                    "accepted": False,
+                    "k_found_so_far": len(subgroups),
+                    "cum_time_sec": round(time.perf_counter() - t_loop_start, 2),
+                }
+            )
             break
 
         assert chosen_res is not None and chosen_hm_tr is not None and chosen_hm_va is not None
@@ -800,6 +811,17 @@ def train_dssd_subgroup_set(
         sg_info["mdl_gain_val_bits"] = round(float(mdl_gain_va), 2)
         sg_info["test_memberships"] = sm_te.astype(int).tolist()
         subgroups.append(sg_info)
+
+        union_h_now = np.any(np.stack(hard_test_masks, axis=1), axis=1)
+        round_history.append(
+            {
+                "round": k + 1,
+                "accepted": True,
+                "k_found_so_far": len(subgroups),
+                "cum_time_sec": round(time.perf_counter() - t_loop_start, 2),
+                "hard_union_wracc": round(float(wracc(y_te, union_h_now.astype(np.float64))), 4),
+            }
+        )
 
         # Record normalized training witem profile for description diversity in subsequent rounds
         tr_max_l = int(full_preds["max_len"])
@@ -882,6 +904,7 @@ def train_dssd_subgroup_set(
             "set_hard_union_wracc": wracc(y_te, union_hard.astype(np.float64)),
             "set_mean_pairwise_jaccard": float(np.mean(pair_jacc)) if pair_jacc else 0.0,
             "set_mean_hard_pairwise_jaccard": float(np.mean(pair_hard_jacc)) if pair_hard_jacc else 0.0,
+            "round_history": round_history,
             "all_subgroups": [
                 {k: v for k, v in sg.items() if k != "test_memberships"} for sg in subgroups
             ],

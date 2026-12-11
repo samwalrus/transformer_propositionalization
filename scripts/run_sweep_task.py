@@ -33,25 +33,31 @@ from sqrt_sd.data.witemizer import SerializedDataset, serialize_relational_datas
 from sqrt_sd.models.sqrt import SQRTConfig
 from sqrt_sd.train import TrainConfig, train_and_evaluate_sqrt, train_dssd_subgroup_set
 
-SEEDS = [42, 43, 44, 45, 46]
+SEEDS_FULL = [42, 43, 44, 45, 46]
+SEEDS_FAST = [42, 43, 44]
 
 
-def build_task_manifest() -> List[Dict[str, Any]]:
-    """Deterministic manifest of all ECML PKDD paper experiments (~178 lightweight tasks)."""
+def build_task_manifest(mode: str = "full") -> List[Dict[str, Any]]:
+    """Deterministic manifest of all ECML PKDD paper experiments.
+
+    `mode="full"`: 5 seeds on synthetic/ablations + 10-fold CV on larger real datasets (5-fold trains/imdb).
+    `mode="fast"`: 3 seeds on synthetic/ablations + 5-fold CV on all 9 real datasets (~15-20 min on laptop).
+    """
+    seeds = SEEDS_FAST if mode == "fast" else SEEDS_FULL
     tasks: List[Dict[str, Any]] = []
 
     # ------------------------------------------------------------------
     # 1. Table 1: Co-Reference Binding (d=1, 2, 3) — Baselines (3 tasks)
     # ------------------------------------------------------------------
     for d in (1, 2, 3):
-        tasks.append({"group": "coref_baselines", "depth": d, "seeds": SEEDS})
+        tasks.append({"group": "coref_baselines", "depth": d, "seeds": seeds})
 
     # ------------------------------------------------------------------
-    # 2. Table 1 & Depth Horizon (2^L): SQRT L in {1, 2, 3, 4} x d in {1, 2, 3} x 5 seeds (60 tasks)
+    # 2. Table 1 & Depth Horizon (2^L): SQRT L in {1, 2, 3, 4} x d in {1, 2, 3}
     # ------------------------------------------------------------------
     for d in (1, 2, 3):
         for n_layers in (1, 2, 3, 4):
-            for seed in SEEDS:
+            for seed in seeds:
                 tasks.append(
                     {
                         "group": "coref_sqrt_depth",
@@ -66,8 +72,8 @@ def build_task_manifest() -> List[Dict[str, Any]]:
                 )
 
     # ------------------------------------------------------------------
-    # 3. Table 3: Architectural Ablations on d=2, d=3 x 5 seeds (40 tasks)
-    #    (Full SQRT is already covered above by coref_sqrt_depth L=3)
+    # 3. Table 3: Architectural Ablations on d=2, d=3
+    #    (Full SQRT is already covered above by coref_sqrt_depth L=2/3)
     # ------------------------------------------------------------------
     ablation_specs = [
         ("soft_edge_bias", "entmax15", True, False),
@@ -77,7 +83,7 @@ def build_task_manifest() -> List[Dict[str, Any]]:
     ]
     for d in (2, 3):
         for vname, pool_attn, use_bias, strict_mask in ablation_specs:
-            for seed in SEEDS:
+            for seed in seeds:
                 tasks.append(
                     {
                         "group": "coref_ablation",
@@ -92,15 +98,13 @@ def build_task_manifest() -> List[Dict[str, Any]]:
                 )
 
     # ------------------------------------------------------------------
-    # 4. Scientific Language Bias & EMM Suite (20 tasks)
+    # 4. Scientific Language Bias & EMM Suite
     # ------------------------------------------------------------------
-    # 4a. Cross-Cutting Zoo (5 seeds)
-    for seed in SEEDS:
+    for seed in seeds:
         tasks.append({"group": "crosscutting_zoo", "seed": seed})
 
-    # 4b. Actionable vs. Passenger Pareto Sweep (2 regimes x 5 seeds = 10 tasks)
     for regime in ("aligned", "surprise"):
-        for seed in SEEDS:
+        for seed in seeds:
             tasks.append(
                 {
                     "group": "actionable_pareto",
@@ -110,15 +114,14 @@ def build_task_manifest() -> List[Dict[str, Any]]:
                 }
             )
 
-    # 4c. Perturbation EMM (5 seeds)
-    for seed in SEEDS:
+    for seed in seeds:
         tasks.append({"group": "perturbation_emm", "seed": seed})
 
     # ------------------------------------------------------------------
-    # 5. MDL Robustness / Pattern-Explosion Control: K* in {0, 1, 2, 3} x 5 seeds (20 tasks)
+    # 5. MDL Robustness / Pattern-Explosion Control: K* in {0, 1, 2, 3}
     # ------------------------------------------------------------------
     for k_true in (0, 1, 2, 3):
-        for seed in SEEDS:
+        for seed in seeds:
             tasks.append(
                 {
                     "group": "mdl_robustness",
@@ -129,15 +132,21 @@ def build_task_manifest() -> List[Dict[str, Any]]:
             )
 
     # ------------------------------------------------------------------
-    # 6. Table 2: Classic Relational Benchmarks (5-fold trains, 10-fold others = 35 tasks)
+    # 6. Table 2: Real Benchmarks — Classic Relational + Popper + SSD++/DSSD
     # ------------------------------------------------------------------
-    classic_folds = [
+    std_folds = 5 if mode == "fast" else 10
+    real_benchmarks = [
         ("trains", 5),
-        ("mutagenesis_42", 10),
-        ("mutagenesis_188", 10),
-        ("carcinogenesis", 10),
+        ("mutagenesis_42", std_folds),
+        ("mutagenesis_188", std_folds),
+        ("carcinogenesis", std_folds),
+        ("imdb_top", 5),
+        ("zendo2_noisy", std_folds),
+        ("breast_cancer", std_folds),
+        ("tic_tac_toe", std_folds),
+        ("mushroom", 5),  # N=8124; 5-fold gives ~1625 test rows/fold cleanly
     ]
-    for ds_name, n_folds in classic_folds:
+    for ds_name, n_folds in real_benchmarks:
         for fold in range(n_folds):
             tasks.append(
                 {
@@ -148,6 +157,28 @@ def build_task_manifest() -> List[Dict[str, Any]]:
                     "seed": 42,
                 }
             )
+
+    # ------------------------------------------------------------------
+    # 7. Real-Dataset MDL Subgroup Set Discovery (discovers K_hat on each real benchmark)
+    # ------------------------------------------------------------------
+    for ds_name in (
+        "trains",
+        "mutagenesis_188",
+        "carcinogenesis",
+        "imdb_top",
+        "zendo2_noisy",
+        "breast_cancer",
+        "tic_tac_toe",
+        "mushroom",
+    ):
+        tasks.append(
+            {
+                "group": "real_mdl_set",
+                "dataset": ds_name,
+                "k_max": 5,
+                "seed": 42,
+            }
+        )
 
     for idx, t in enumerate(tasks):
         t["task_id"] = idx
@@ -461,9 +492,13 @@ def _run_classic_cv_fold(spec: Dict[str, Any], classic_dir: Path, device: str) -
     if len(tr) < 4:
         tr, va = rest, te
 
+    n_ent = len(ser.y)
+    batch_sz = 128 if n_ent >= 1500 else 32
+    n_epochs = 40 if n_ent >= 1500 else 50
+
     w1 = run_wordification_beam_sd(ds, rest, te, word_att_length=1)
     w2 = run_wordification_beam_sd(ds, rest, te, word_att_length=2)
-    ps = run_propstar_bow_baseline(ser, tr, va, te, epochs=60, seed=seed + fold)
+    ps = run_propstar_bow_baseline(ser, tr, va, te, epochs=n_epochs, seed=seed + fold)
 
     sqrt_full = train_and_evaluate_sqrt(
         ser,
@@ -481,8 +516,8 @@ def _run_classic_cv_fold(spec: Dict[str, Any], classic_dir: Path, device: str) -
         ),
         TrainConfig(
             objective="wracc",
-            epochs=50,
-            batch_size=32,
+            epochs=n_epochs,
+            batch_size=batch_sz,
             lr=2.5e-3,
             bce_weight=0.15,
             entropy_weight=0.002,
@@ -511,8 +546,8 @@ def _run_classic_cv_fold(spec: Dict[str, Any], classic_dir: Path, device: str) -
         ),
         TrainConfig(
             objective="wracc",
-            epochs=50,
-            batch_size=32,
+            epochs=n_epochs,
+            batch_size=batch_sz,
             lr=2.5e-3,
             bce_weight=0.15,
             entropy_weight=0.002,
@@ -534,9 +569,61 @@ def _run_classic_cv_fold(spec: Dict[str, Any], classic_dir: Path, device: str) -
     }
 
 
+def _run_real_mdl_set(spec: Dict[str, Any], classic_dir: Path, device: str) -> Dict[str, Any]:
+    """Run DSSD + MDL stopping on a real dataset (70/15/15 split) to measure compact rule-set size."""
+    ds_name = spec["dataset"]
+    seed = spec["seed"]
+    k_max = spec["k_max"]
+    ds_path = classic_dir / ds_name
+    ser = SerializedDataset.load(ds_path / "serialized")
+    tr, va, te = make_splits(ser.y, seed=seed)
+    n_ent = len(ser.y)
+    batch_sz = 128 if n_ent >= 1500 else 32
+    n_epochs = 40 if n_ent >= 1500 else 50
+
+    res = train_dssd_subgroup_set(
+        ser,
+        SQRTConfig(
+            vocab_size=len(ser.vocab),
+            num_tables=len(ser.table_vocab),
+            d_model=48,
+            n_heads=4,
+            n_layers=2,
+            d_ff=96,
+            pooling_attn="entmax15",
+            use_edge_bias=True,
+            strict_schema_mask=True,
+            dropout=0.15,
+        ),
+        TrainConfig(
+            objective="wracc",
+            epochs=n_epochs,
+            batch_size=batch_sz,
+            lr=2.5e-3,
+            bce_weight=0.10,
+            entropy_weight=0.002,
+            sparse_warmup_epochs=10,
+            seed=seed,
+            device=device,
+        ),
+        tr,
+        va,
+        te,
+        num_subgroups=k_max,
+        overlap_gamma=0.25,
+        desc_div_weight=0.02,
+        cover_by="hard_rule",
+        use_mdl_stopping=True,
+        mdl_min_gain_bits=2.0,
+        mdl_restarts=1,
+    )
+    return {"sqrt_mdl_set": res["metrics"]}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--list", action="store_true", help="Print manifest summary and exit.")
+    parser.add_argument("--mode", type=str, default="full", choices=("full", "fast"))
     parser.add_argument("--task-id", type=int, default=None, help="Task index (defaults to $SLURM_ARRAY_TASK_ID).")
     parser.add_argument("--output-dir", type=Path, default=Path("results/sweep"))
     parser.add_argument("--classic-dir", type=Path, default=Path("data/classic"))
@@ -544,12 +631,12 @@ def main() -> None:
     parser.add_argument("--threads", type=int, default=4, help="CPU threads per task.")
     args = parser.parse_args()
 
-    manifest = build_task_manifest()
+    manifest = build_task_manifest(mode=args.mode)
     if args.list:
         counts: Dict[str, int] = {}
         for t in manifest:
             counts[t["group"]] = counts.get(t["group"], 0) + 1
-        print(f"Total tasks: {len(manifest)} (Slurm --array=0-{len(manifest) - 1})")
+        print(f"Total tasks ({args.mode}): {len(manifest)} (Slurm --array=0-{len(manifest) - 1})")
         for grp, cnt in counts.items():
             print(f"  {grp:<22}: {cnt} tasks")
         return
@@ -588,6 +675,8 @@ def main() -> None:
         payload = _run_mdl_robustness(spec, device=dev)
     elif grp == "classic_cv":
         payload = _run_classic_cv_fold(spec, classic_dir=args.classic_dir, device=dev)
+    elif grp == "real_mdl_set":
+        payload = _run_real_mdl_set(spec, classic_dir=args.classic_dir, device=dev)
     else:
         raise ValueError(f"Unknown task group: {grp}")
 
