@@ -628,6 +628,7 @@ def train_dssd_subgroup_set(
     cover_by: str = "hard_rule",  # "hard_rule" | "soft"
     use_mdl_stopping: bool = False,
     mdl_min_gain_bits: float = 0.0,
+    mdl_restarts: int = 2,
 ) -> Dict[str, object]:
     """Diverse Subgroup Set Discovery (DSSD / CN2-SD multiplicative covering) with optional MDL stopping.
 
@@ -681,46 +682,57 @@ def train_dssd_subgroup_set(
     for k in range(num_subgroups):
         m_cfg = copy.deepcopy(base_model_cfg)
         m_cfg.num_subgroups = 1
-        t_cfg = copy.deepcopy(base_train_cfg)
-        t_cfg.objective = "wracc"
-        t_cfg.seed = base_train_cfg.seed + 101 * k
-        t_cfg.desc_div_weight = desc_div_weight if k > 0 else 0.0
-
         prev_arr = np.stack(prev_profiles, axis=0) if prev_profiles else None
-        res = train_and_evaluate_sqrt(
-            dataset=dataset,
-            model_cfg=m_cfg,
-            train_cfg=t_cfg,
-            train_idx=train_idx,
-            val_idx=val_idx,
-            test_idx=test_idx,
-            sample_weights=weights,
-            prev_vocab_profiles=prev_arr,
-            prune_rules=prune_rules,
-        )
-        model_k: SQRTModel = res["model"]
-        rule_k: ExtractedRule = res["rules"][0]
 
-        hm_tr = (
-            evaluate_relational_clause(rule_k.clause, dataset.vocab, tok_tr, ent_tr, edg_tr, msk_tr)
-            if rule_k.clause is not None
-            else np.zeros(len(train_idx), dtype=bool)
-        )
-        hm_va = (
-            evaluate_relational_clause(rule_k.clause, dataset.vocab, tok_va, ent_va, edg_va, msk_va)
-            if rule_k.clause is not None
-            else np.zeros(len(val_idx), dtype=bool)
-        )
-
-        # MDL Stopping Criterion (Proença et al., 2021)
+        n_attempts = max(1, mdl_restarts) if use_mdl_stopping else 1
+        accepted_round = False
+        chosen_res = None
+        chosen_hm_tr = None
+        chosen_hm_va = None
         mdl_gain_tr = 0.0
         mdl_gain_va = 0.0
-        if use_mdl_stopping:
-            if rule_k.clause is None or len(rule_k.clause.atom_literals) == 0:
-                stopped_early = True
-                stop_reason = "empty_candidate_clause"
+        last_reason = ""
+
+        for attempt in range(n_attempts):
+            t_cfg = copy.deepcopy(base_train_cfg)
+            t_cfg.objective = "wracc"
+            t_cfg.seed = base_train_cfg.seed + 101 * k + 503 * attempt
+            t_cfg.desc_div_weight = desc_div_weight if k > 0 else 0.0
+
+            res = train_and_evaluate_sqrt(
+                dataset=dataset,
+                model_cfg=m_cfg,
+                train_cfg=t_cfg,
+                train_idx=train_idx,
+                val_idx=val_idx,
+                test_idx=test_idx,
+                sample_weights=weights,
+                prev_vocab_profiles=prev_arr,
+                prune_rules=prune_rules,
+            )
+            rule_k: ExtractedRule = res["rules"][0]
+
+            hm_tr = (
+                evaluate_relational_clause(rule_k.clause, dataset.vocab, tok_tr, ent_tr, edg_tr, msk_tr)
+                if rule_k.clause is not None
+                else np.zeros(len(train_idx), dtype=bool)
+            )
+            hm_va = (
+                evaluate_relational_clause(rule_k.clause, dataset.vocab, tok_va, ent_va, edg_va, msk_va)
+                if rule_k.clause is not None
+                else np.zeros(len(val_idx), dtype=bool)
+            )
+
+            if not use_mdl_stopping:
+                accepted_round = True
+                chosen_res, chosen_hm_tr, chosen_hm_va = res, hm_tr, hm_va
                 break
-            acc_tr, mdl_gain_tr, _ = evaluate_mdl_addition(
+
+            if rule_k.clause is None or len(rule_k.clause.atom_literals) == 0:
+                last_reason = "empty_candidate_clause"
+                continue
+
+            acc_tr, gain_tr, _ = evaluate_mdl_addition(
                 accepted_clauses,
                 accepted_train_masks,
                 rule_k.clause,
@@ -730,8 +742,9 @@ def train_dssd_subgroup_set(
                 min_gain_bits=mdl_min_gain_bits,
             )
             acc_va = True
+            gain_va = 0.0
             if val_is_disjoint:
-                acc_va, mdl_gain_va, _ = evaluate_mdl_addition(
+                acc_va, gain_va, _ = evaluate_mdl_addition(
                     accepted_clauses,
                     accepted_val_masks,
                     rule_k.clause,
@@ -740,10 +753,26 @@ def train_dssd_subgroup_set(
                     vocab_size=vocab_size,
                     min_gain_bits=0.0,
                 )
-            if not (acc_tr and acc_va):
-                stopped_early = True
-                stop_reason = f"mdl_rejected_round_{k+1} (train_gain={mdl_gain_tr:.2f}b, val_gain={mdl_gain_va:.2f}b)"
+            mdl_gain_tr, mdl_gain_va = gain_tr, gain_va
+            if acc_tr and acc_va:
+                accepted_round = True
+                chosen_res, chosen_hm_tr, chosen_hm_va = res, hm_tr, hm_va
                 break
+            last_reason = (
+                f"mdl_rejected_round_{k+1} (train_gain={gain_tr:.2f}b, val_gain={gain_va:.2f}b)"
+            )
+
+        if not accepted_round:
+            stopped_early = True
+            stop_reason = last_reason or f"mdl_rejected_round_{k+1}"
+            break
+
+        assert chosen_res is not None and chosen_hm_tr is not None and chosen_hm_va is not None
+        res = chosen_res
+        hm_tr = chosen_hm_tr
+        hm_va = chosen_hm_va
+        model_k: SQRTModel = res["model"]
+        rule_k = res["rules"][0]
 
         models.append(model_k)
         if rule_k.clause is not None:
