@@ -22,6 +22,7 @@ from sqrt_sd.metrics.subgroup import (
 )
 from sqrt_sd.models.losses import (
     attention_entropy_loss,
+    correlation_emm_loss,
     cost_sparsity_loss,
     description_diversity_loss,
     nuisance_conditioned_loss,
@@ -45,7 +46,8 @@ from sqrt_sd.models.sqrt import SQRTConfig, SQRTModel
 class TrainConfig:
     """Optimization and regularization settings for SQRT."""
 
-    objective: str = "wracc"  # "wracc" | "set_wracc" | "nuisance" | "emm"
+    objective: str = "wracc"  # "wracc" | "set_wracc" | "nuisance" | "emm" | "corr_emm"
+    emm_direction: str = "abs"  # for corr_emm: "abs" | "higher" | "lower"
     epochs: int = 80
     batch_size: int = 64
     lr: float = 3e-3
@@ -201,6 +203,13 @@ def _eval_split_score(
             t_t = torch.as_tensor(treatment, dtype=torch.float32)
             loss_emm, _ = perturbation_emm_loss(s_t, y_t, t_t)
             scores.append(float(-loss_emm.item()))
+        elif objective == "corr_emm":
+            assert treatment is not None
+            s_t = torch.as_tensor(s_k[:, None], dtype=torch.float32)
+            y1_t = torch.as_tensor(y, dtype=torch.float32)
+            y2_t = torch.as_tensor(treatment, dtype=torch.float32)
+            loss_c, _ = correlation_emm_loss(s_t, y1_t, y2_t, direction="abs")
+            scores.append(float(-loss_c.item()))
         else:
             raise ValueError(f"Unknown objective: {objective}")
     return float(max(scores))
@@ -368,6 +377,13 @@ def train_and_evaluate_sqrt(
                     y_target,
                     tr_tensors["treatment"][b_t],
                 )
+            elif train_cfg.objective == "corr_emm":
+                main_loss, _ = correlation_emm_loss(
+                    out.memberships,
+                    tr_tensors["y"][b_t],
+                    tr_tensors["treatment"][b_t],
+                    direction=train_cfg.emm_direction,
+                )
             else:
                 raise ValueError(f"Unknown objective: {train_cfg.objective}")
 
@@ -520,7 +536,7 @@ def train_and_evaluate_sqrt(
         edge_matrix=edg_tr,
         entity_ids=ent_tr,
         cross_attn=delta_phi,
-        y_train=y_extract if train_cfg.objective != "emm" else None,
+        y_train=y_extract if train_cfg.objective not in ("emm", "corr_emm") else None,
         sample_weights=sw_extract,
     )
 
@@ -562,11 +578,11 @@ def train_and_evaluate_sqrt(
                 "slot": k,
                 "soft_coverage": float(sm.mean()),
                 "soft_count": int(sm.sum()),
-                "soft_pos_count": int(y_test[sm].sum()) if train_cfg.objective != "emm" else 0,
+                "soft_pos_count": int(y_test[sm].sum()) if train_cfg.objective not in ("emm", "corr_emm") else 0,
                 "soft_wracc": wracc(y_test, sm.astype(np.float64)),
                 "hard_coverage": float(hard_mask.mean()),
                 "hard_count": int(hard_mask.sum()),
-                "hard_pos_count": int(y_test[hard_mask].sum()) if train_cfg.objective != "emm" else 0,
+                "hard_pos_count": int(y_test[hard_mask].sum()) if train_cfg.objective not in ("emm", "corr_emm") else 0,
                 "hard_wracc": wracc(y_test, hard_mask.astype(np.float64)),
                 "soft_hard_fidelity": float(np.mean(sm == hard_mask)),
                 "clause": r_obj.clause_string,
@@ -610,8 +626,17 @@ def train_and_evaluate_sqrt(
         ),
     }
 
-    if train_cfg.objective != "emm":
+    if train_cfg.objective not in ("emm", "corr_emm"):
         metrics["test_auroc"] = auroc(y_test, s_test)
+
+    if model.agg_mix_logits is not None:
+        with torch.no_grad():
+            aw = torch.softmax(model.agg_mix_logits[best_slot], dim=-1).cpu().numpy()
+        metrics["agg_weights"] = {
+            "existential": round(float(aw[0]), 3),
+            "mean": round(float(aw[1]), 3),
+            "sum": round(float(aw[2]), 3),
+        }
 
     if y_resid_te is not None:
         metrics["test_resid_wracc"] = wracc(y_resid_te, s_test_bin.astype(np.float64))
@@ -646,6 +671,26 @@ def train_and_evaluate_sqrt(
             metrics["test_slope_in"] = 0.0
             metrics["test_slope_out"] = 0.0
             metrics["test_slope_diff"] = 0.0
+
+    if train_cfg.objective == "corr_emm" and dataset.treatment is not None:
+        y2_te = dataset.treatment[test_idx]
+        if s_test_bin.sum() >= 5 and (~s_test_bin).sum() >= 5:
+            r_in = float(np.corrcoef(y_test[s_test_bin], y2_te[s_test_bin])[0, 1])
+            r_out = float(np.corrcoef(y_test[~s_test_bin], y2_te[~s_test_bin])[0, 1])
+            r_all = float(np.corrcoef(y_test, y2_te)[0, 1])
+            metrics["test_corr_in"] = round(r_in, 4)
+            metrics["test_corr_out"] = round(r_out, 4)
+            metrics["test_corr_global"] = round(r_all, 4)
+            metrics["test_corr_diff"] = round(r_in - r_out, 4)
+            metrics["test_corr_emm_score"] = round(
+                float(s_test_bin.mean() * (1.0 - s_test_bin.mean()) * abs(r_in - r_out)), 4
+            )
+        else:
+            metrics["test_corr_in"] = 0.0
+            metrics["test_corr_out"] = 0.0
+            metrics["test_corr_global"] = 0.0
+            metrics["test_corr_diff"] = 0.0
+            metrics["test_corr_emm_score"] = 0.0
 
     if true_witems is not None:
         rf1 = rule_recovery_f1(best_rule.witems, true_witems)

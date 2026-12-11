@@ -411,12 +411,16 @@ def wordification_feature_matrix(
     max_hops: int = 3,
     include_target_features: bool = True,
     max_features: Optional[int] = None,
+    cross_table: bool = False,
 ) -> Tuple[sparse.csr_matrix, List[str]]:
-    """Classic Wordification (Perovšek et al., 2015) generating intra-row compound witems of length 1..word_att_length.
+    """Wordification (Perovšek et al., 2015) generating compound witems of length 1..word_att_length.
 
-    Returns a sparse count matrix (N, V) and the list of witem feature names.
-    Note that increasing `word_att_length` causes combinatorial growth in `V` within each row,
-    while still losing cross-table variable identity unless tables are explicitly pre-joined.
+    Args:
+        cross_table: If False (intra-row mode), combines attributes within each single row.
+            If True (multi-table mode), additionally joins along foreign-key paths up to
+            `word_att_length` tables (e.g. `relatives__role__mother__FK__workplaces__org_type__hospital`),
+            enabling cross-table co-reference at the cost of combinatorial growth in BOTH
+            table width C and table depth H.
     """
     if word_att_length < 1:
         raise ValueError("word_att_length must be >= 1")
@@ -433,10 +437,25 @@ def wordification_feature_matrix(
     rows: List[int] = []
     cols: List[int] = []
 
+    def _emit(row_idx: int, feat: str) -> None:
+        fidx = feat_to_idx.get(feat)
+        if fidx is None:
+            if max_features is not None and len(vocab) >= max_features:
+                return
+            fidx = len(vocab)
+            vocab.append(feat)
+            feat_to_idx[feat] = fidx
+        rows.append(row_idx)
+        cols.append(fidx)
+
     for row_idx, t_pk in enumerate(target_pks):
-        entities, _ = _extract_neighborhood(schema.target_table, t_pk, adj, max_hops=max_hops)
-        for tbl_name, pk_val, _ in entities:
+        entities, entity_edges = _extract_neighborhood(
+            schema.target_table, t_pk, adj, max_hops=max_hops
+        )
+        per_entity_atomics: Dict[int, List[str]] = {}
+        for local_eid, (tbl_name, pk_val, _) in enumerate(entities):
             if tbl_name == schema.target_table and not include_target_features:
+                per_entity_atomics[local_eid] = []
                 continue
             spec = schema.tables[tbl_name]
             row = row_by_pk[tbl_name][pk_val]
@@ -447,19 +466,41 @@ def wordification_feature_matrix(
                     continue
                 atomics.append(format_atomic_witem(tbl_name, col, val))
             atomics.sort()
-            # Emit compound witems of length 1..word_att_length within the same row
+            per_entity_atomics[local_eid] = atomics
+            # Emit intra-row compound witems of length 1..word_att_length
             for k in range(1, min(word_att_length, len(atomics)) + 1):
                 for combo in combinations(atomics, k):
-                    feat = "__AND__".join(combo)
-                    fidx = feat_to_idx.get(feat)
-                    if fidx is None:
-                        if max_features is not None and len(vocab) >= max_features:
-                            continue
-                        fidx = len(vocab)
-                        vocab.append(feat)
-                        feat_to_idx[feat] = fidx
-                    rows.append(row_idx)
-                    cols.append(fidx)
+                    _emit(row_idx, "__AND__".join(combo))
+
+        if cross_table and word_att_length >= 2:
+            # Build directed parent->child FK adjacency inside this entity's local neighborhood
+            fk_children: Dict[int, List[int]] = defaultdict(list)
+            for (u, v), etype in entity_edges.items():
+                if etype == EDGE_FK_PARENT_TO_CHILD:
+                    fk_children[u].append(v)
+
+            # 2-table FK cross-witems: w_u__FK__w_v
+            for u, children in fk_children.items():
+                au = per_entity_atomics.get(u, ())
+                if not au:
+                    continue
+                for v in children:
+                    av = per_entity_atomics.get(v, ())
+                    if not av:
+                        continue
+                    for wu in au:
+                        for wv in av:
+                            _emit(row_idx, f"{wu}__FK__{wv}")
+                    # 3-table FK cross-witems: w_u__FK__w_v__FK__w_z
+                    if word_att_length >= 3:
+                        for z in fk_children.get(v, ()):
+                            az = per_entity_atomics.get(z, ())
+                            if not az:
+                                continue
+                            for wu in au:
+                                for wv in av:
+                                    for wz in az:
+                                        _emit(row_idx, f"{wu}__FK__{wv}__FK__{wz}")
 
     data = np.ones(len(rows), dtype=np.float32)
     mat = sparse.csr_matrix((data, (rows, cols)), shape=(len(target_pks), len(vocab)))

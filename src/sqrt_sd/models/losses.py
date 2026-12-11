@@ -214,6 +214,53 @@ def perturbation_emm_loss(
     return -score.mean(), slope_diff.mean()
 
 
+def correlation_emm_loss(
+    memberships: torch.Tensor,
+    y1: torch.Tensor,
+    y2: torch.Tensor,
+    two_sided: bool = True,
+    direction: str = "abs",  # "abs" | "higher" | "lower"
+    eps: float = 1e-4,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Differentiable Correlation Exceptional Model Mining (EMM) loss (Duivesteijn et al., 2016).
+
+    For two continuous target variables (y1, y2), computes differentiable weighted Pearson
+    correlations rho_in (inside soft subgroup s_k) and rho_out (outside 1 - s_k), and maximizes:
+        score_k = s_bar * (1 - s_bar) * D(rho_in, rho_out)
+    where D = |rho_in - rho_out| ("abs"), rho_in - rho_out ("higher"), or rho_out - rho_in ("lower").
+    Returns (loss, mean_corr_diff).
+    """
+    a = y1.to(memberships.dtype).unsqueeze(-1)  # (B, 1)
+    b = y2.to(memberships.dtype).unsqueeze(-1)  # (B, 1)
+
+    def _weighted_corr(w: torch.Tensor) -> torch.Tensor:
+        w_sum = w.sum(dim=0).clamp(min=eps)  # (K,)
+        ma = (w * a).sum(dim=0) / w_sum
+        mb = (w * b).sum(dim=0) / w_sum
+        da = a - ma.unsqueeze(0)
+        db = b - mb.unsqueeze(0)
+        cov = (w * da * db).sum(dim=0) / w_sum
+        va = ((w * da * da).sum(dim=0) / w_sum).clamp(min=eps)
+        vb = ((w * db * db).sum(dim=0) / w_sum).clamp(min=eps)
+        return cov / torch.sqrt(va * vb)
+
+    s_in = memberships
+    s_out = 1.0 - memberships
+    rho_in = _weighted_corr(s_in)
+    rho_out = _weighted_corr(s_out)
+    diff = rho_in - rho_out
+
+    s_bar = s_in.mean(dim=0)
+    weight = s_bar * (1.0 - s_bar)
+    if direction == "higher" or not two_sided:
+        score = weight * diff
+    elif direction == "lower":
+        score = weight * (-diff)
+    else:
+        score = weight * diff.abs()
+    return -score.mean(), diff.mean()
+
+
 def cost_sparsity_loss(
     rollout_attn: torch.Tensor,
     token_costs: torch.Tensor,

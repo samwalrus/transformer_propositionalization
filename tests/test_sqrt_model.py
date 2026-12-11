@@ -307,3 +307,57 @@ def test_nuisance_orth_shift_invariant_in_logits() -> None:
     orth.backward()
     assert bias.grad is not None
     assert abs(float(bias.grad.item())) < 1e-6
+
+
+def test_cross_table_wordification_and_aggregates_and_corr_emm() -> None:
+    """Smoke & property tests for cross-table Wordification, complex aggregates, and Correlation EMM."""
+    from sqrt_sd.data.synthetic import (
+        generate_aggregate_avg_benchmark,
+        generate_aggregate_count_benchmark,
+        generate_correlation_emm_benchmark,
+    )
+    from sqrt_sd.data.witemizer import wordification_feature_matrix
+    from sqrt_sd.models.losses import correlation_emm_loss
+
+    # 1. Cross-table Wordification emits __FK__ features across 3 tables
+    ds_d2 = generate_coreference_benchmark(depth=2, n_entities=40, seed=7)
+    _, v_xt = wordification_feature_matrix(ds_d2, word_att_length=2, cross_table=True)
+    assert any("__FK__" in w for w in v_xt)
+
+    # 2. Aggregate benchmarks & hybrid pooling forward pass
+    for ds_agg in (
+        generate_aggregate_count_benchmark(n_entities=80, seed=7),
+        generate_aggregate_avg_benchmark(n_entities=80, seed=7),
+    ):
+        ser = serialize_relational_dataset(ds_agg, max_hops=2)
+        cfg = SQRTConfig(
+            vocab_size=len(ser.vocab),
+            num_tables=len(ser.table_vocab),
+            d_model=16,
+            n_heads=2,
+            n_layers=1,
+            d_ff=32,
+            pooling_agg="hybrid",
+        )
+        m = SQRTModel(cfg)
+        out = m(
+            torch.as_tensor(ser.token_ids[:8], dtype=torch.long),
+            torch.as_tensor(ser.attention_mask[:8], dtype=torch.bool),
+            edge_matrix=torch.as_tensor(ser.edge_matrix[:8], dtype=torch.long),
+            table_ids=torch.as_tensor(ser.table_ids[:8], dtype=torch.long),
+        )
+        assert out.memberships.shape == (8, 1)
+        assert out.agg_weights is not None and out.agg_weights.shape == (1, 3)
+
+    # 3. Correlation EMM benchmark & differentiable loss
+    ds_ce = generate_correlation_emm_benchmark(n_entities=200, rho_in=0.9, rho_out=0.0, seed=7)
+    ser_ce = serialize_relational_dataset(ds_ce, max_hops=2)
+    s_true = torch.as_tensor(ser_ce.subgroup_mask[:, None].astype(np.float32))
+    loss_c, diff_c = correlation_emm_loss(
+        s_true,
+        torch.as_tensor(ser_ce.y, dtype=torch.float32),
+        torch.as_tensor(ser_ce.treatment, dtype=torch.float32),
+        direction="higher",
+    )
+    assert float(diff_c.item()) > 0.65
+    assert float(loss_c.item()) < -0.10

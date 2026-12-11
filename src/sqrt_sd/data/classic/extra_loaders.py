@@ -407,6 +407,61 @@ def load_zendo2_noisy(raw_dir: Path, force_download: bool = False) -> Relational
     return ds
 
 
+def load_windsor_housing_emm(raw_dir: Path, force_download: bool = False) -> RelationalDataset:
+    """Windsor Housing (N=546): canonical Correlation-EMM benchmark (Duivesteijn et al., 2016; DSSD).
+
+    Target pair: standardized `price` (y) and standardized `lotsize` (treatment/y2).
+    Global Pearson correlation is r = +0.536; descriptive attributes are bedrooms, bathrms,
+    stories, driveway, recroom, fullbase, gashw, airco, garagepl, and prefarea.
+    """
+    path = _download_if_missing(
+        "https://raw.githubusercontent.com/vincentarelbundock/Rdatasets/master/csv/Ecdat/Housing.csv",
+        raw_dir / "windsor_housing" / "Housing.csv",
+        force=force_download,
+    )
+    df = pd.read_csv(path)
+    price = df["price"].to_numpy(dtype=np.float64)
+    lotsize = df["lotsize"].to_numpy(dtype=np.float64)
+    y1 = (price - price.mean()) / (price.std() + 1e-8)
+    y2 = (lotsize - lotsize.mean()) / (lotsize.std() + 1e-8)
+
+    desc_cols = [
+        "bedrooms",
+        "bathrms",
+        "stories",
+        "driveway",
+        "recroom",
+        "fullbase",
+        "gashw",
+        "airco",
+        "garagepl",
+        "prefarea",
+    ]
+    out_df = pd.DataFrame({"house_id": np.arange(len(df), dtype=np.int64)})
+    for col in desc_cols:
+        out_df[col] = df[col].astype(str)
+    out_df["y"] = y1
+    out_df["y2"] = y2
+
+    schema = DatasetSchema(
+        name="windsor_housing_emm",
+        task_type="emm",
+        target_table="houses",
+        target_column="y",
+        treatment_column="y2",
+        tables={"houses": TableSpec(name="houses", primary_key="house_id", feature_columns=desc_cols)},
+        foreign_keys=[],
+        ground_truth={
+            "source": "Windsor Housing (Ecdat/Housing; Leman et al. 2008 / DSSD 2012 / EMM 2016)",
+            "target_pair": ["price", "lotsize"],
+            "global_corr": round(float(np.corrcoef(price, lotsize)[0, 1]), 4),
+        },
+    )
+    ds = RelationalDataset(schema=schema, tables={"houses": out_df})
+    ds.validate()
+    return ds
+
+
 def prepare_extra_dataset(
     name: str,
     raw_dir: Path | str = Path("data/raw/extra"),

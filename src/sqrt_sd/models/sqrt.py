@@ -36,6 +36,7 @@ class SQRTConfig:
     num_subgroups: int = 1
     dropout: float = 0.1
     pooling_attn: str = "entmax15"  # "softmax" | "entmax15" | "sparsemax"
+    pooling_agg: str = "existential"  # "existential" (exists/MAX) | "mean" (gated AVG) | "sum" (gated COUNT/SUM) | "hybrid"
     use_edge_bias: bool = True
     strict_schema_mask: bool = True  # Restrict self-attention strictly to schema-valid joins (self/same_entity/FK)
     use_table_emb: bool = True
@@ -53,6 +54,7 @@ class SQRTOutput:
     rollout_attn: torch.Tensor       # (B, K, M) end-to-end attention rollout tilde{alpha}_{k, i}
     token_val_scores: torch.Tensor   # (B, K, M) per-token readout value score w_k^T v_i
     self_attn_layers: List[torch.Tensor]  # List[L] of (B, H, M, M) self-attention maps
+    agg_weights: Optional[torch.Tensor] = None  # (K, 3) optional [existential, mean, sum] weights in hybrid mode
 
 
 class RelationalSelfAttentionBlock(nn.Module):
@@ -235,6 +237,28 @@ class SQRTModel(nn.Module):
         self.slot_log_scale = nn.Parameter(torch.zeros(config.num_subgroups))
         self.slot_bias = nn.Parameter(torch.zeros(config.num_subgroups))
 
+        # Optional differentiable complex-aggregate heads (gated AVG and gated COUNT/SUM)
+        if config.pooling_agg in ("mean", "sum", "hybrid"):
+            self.agg_gate_head = nn.Sequential(
+                nn.Linear(d, d // 2),
+                nn.GELU(),
+                nn.Linear(d // 2, config.num_subgroups),
+            )
+            self.agg_val_head = nn.Sequential(
+                nn.Linear(d, d // 2),
+                nn.GELU(),
+                nn.Linear(d // 2, config.num_subgroups),
+            )
+            self.agg_mean_scale = nn.Parameter(torch.zeros(config.num_subgroups))
+            self.agg_sum_scale = nn.Parameter(torch.zeros(config.num_subgroups))
+            self.agg_mix_logits = nn.Parameter(torch.zeros(config.num_subgroups, 3))
+        else:
+            self.agg_gate_head = None
+            self.agg_val_head = None
+            self.agg_mean_scale = None
+            self.agg_sum_scale = None
+            self.agg_mix_logits = None
+
     def forward(
         self,
         token_ids: torch.Tensor,
@@ -289,7 +313,47 @@ class SQRTModel(nn.Module):
         # Positive scale guarantees strict monotonicity (exists e: max_i z_{k, i} > -c_k / scale_k)
         scale = F.softplus(self.slot_log_scale) + 0.5  # (K,) > 0
         token_val_scores = scale[None, :, None] * witness_scores  # (B, K, M)
-        logits = (cross_attn * token_val_scores).sum(dim=-1) + self.slot_bias[None, :]
+        ex_score = (cross_attn * token_val_scores).sum(dim=-1)  # (B, K)
+
+        agg_weights: Optional[torch.Tensor] = None
+        agg_mode = self.config.pooling_agg
+        if agg_mode == "existential" or self.agg_gate_head is None:
+            logits = ex_score + self.slot_bias[None, :]
+        else:
+            m_f = attention_mask[:, None, :].to(h.dtype)  # (B, 1, M)
+            gate = torch.sigmoid(self.agg_gate_head(h).transpose(1, 2)) * m_f  # (B, K, M)
+            v_agg = self.agg_val_head(h).transpose(1, 2)  # (B, K, M)
+
+            # Gated conditional AVG over matching child tokens: sum(g * v) / (sum(g) + eps)
+            g_sum = gate.sum(dim=-1).clamp(min=1e-4)  # (B, K)
+            mean_raw = (gate * v_agg).sum(dim=-1) / g_sum
+            mean_score = (F.softplus(self.agg_mean_scale) + 0.5)[None, :] * mean_raw
+
+            # Gated conditional COUNT / SUM over matching child tokens: sum(g * softplus(v))
+            sum_raw = (gate * F.softplus(v_agg)).sum(dim=-1)
+            # Smooth sub-linear scaling keeps gradients well-conditioned across varying counts
+            sum_score = (F.softplus(self.agg_sum_scale) + 0.5)[None, :] * torch.log1p(sum_raw)
+
+            if agg_mode == "mean":
+                logits = mean_score + self.slot_bias[None, :]
+                cross_attn = gate / g_sum.unsqueeze(-1)
+                token_val_scores = v_agg
+            elif agg_mode == "sum":
+                logits = sum_score + self.slot_bias[None, :]
+                cross_attn = gate / g_sum.unsqueeze(-1)
+                token_val_scores = F.softplus(v_agg)
+            else:
+                # Hybrid: learnable convex combination of [existential, gated AVG, gated COUNT/SUM]
+                agg_weights = F.softmax(self.agg_mix_logits, dim=-1)  # (K, 3)
+                stacked = torch.stack([ex_score, mean_score, sum_score], dim=-1)  # (B, K, 3)
+                logits = (stacked * agg_weights[None, :, :]).sum(dim=-1) + self.slot_bias[None, :]
+                # Blend token attributions so rollout & rule extraction reflect active aggregator
+                gate_norm = gate / g_sum.unsqueeze(-1)
+                cross_attn = (
+                    agg_weights[None, :, 0:1] * cross_attn
+                    + (agg_weights[None, :, 1:2] + agg_weights[None, :, 2:3]) * gate_norm
+                )
+
         memberships = torch.sigmoid(logits)
 
         # Differentiable Attention Rollout: traces attribution from subgroup queries back
@@ -317,4 +381,5 @@ class SQRTModel(nn.Module):
             rollout_attn=rollout,
             token_val_scores=token_val_scores,
             self_attn_layers=self_attn_layers,
+            agg_weights=agg_weights,
         )

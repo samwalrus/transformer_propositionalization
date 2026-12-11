@@ -29,10 +29,11 @@ from sqrt_sd.train import fit_nuisance_residuals
 
 
 def _expand_compound_witems(witems: Sequence[str]) -> List[str]:
-    """Split classic Wordification compound witems (`w1__AND__w2`) into atomic witems for Rule F1."""
+    """Split Wordification compound witems (`__AND__` and `__FK__`) into atomic witems for Rule F1."""
     atomics: List[str] = []
     for w in witems:
-        atomics.extend(w.split("__AND__"))
+        for seg in w.split("__FK__"):
+            atomics.extend(seg.split("__AND__"))
     return sorted(set(atomics))
 
 
@@ -46,12 +47,16 @@ def run_wordification_beam_sd(
     max_rule_len: int = 3,
     use_nuisance_residual: bool = False,
     allowed_vocab_filter: Optional[Sequence[str]] = None,
+    cross_table: bool = False,
+    max_features: Optional[int] = 100_000,
 ) -> Dict[str, object]:
-    """Classic Wordification (n=1 or n=2) + Beam-Search Subgroup Discovery maximizing WRAcc."""
+    """Wordification (intra-row or cross-table) + Beam-Search Subgroup Discovery maximizing WRAcc."""
     X_sparse, vocab = wordification_feature_matrix(
         dataset,
         word_att_length=word_att_length,
         max_hops=max_hops,
+        cross_table=cross_table,
+        max_features=max_features,
     )
     X_bin = (X_sparse.toarray() > 0).astype(bool)
 
@@ -246,3 +251,365 @@ def run_propstar_bow_baseline(
     if dataset.subgroup_mask is not None:
         metrics["test_jaccard_S_star"] = jaccard_index(te_bin, dataset.subgroup_mask[test_idx])
     return metrics
+
+
+def _beam_sd_from_binary_matrix(
+    X_bin: np.ndarray,
+    vocab: Sequence[str],
+    y: np.ndarray,
+    train_idx: np.ndarray,
+    test_idx: np.ndarray,
+    beam_width: int = 10,
+    max_rule_len: int = 3,
+    s_true_all: Optional[np.ndarray] = None,
+    true_witems: Optional[Sequence[str]] = None,
+) -> Dict[str, object]:
+    """Shared Beam-Search Subgroup Discovery maximizing WRAcc on any binary feature matrix."""
+    X_tr, y_tr = X_bin[train_idx], y[train_idx]
+    X_te, y_te = X_bin[test_idx], y[test_idx]
+    n_tr, n_feat = X_tr.shape
+
+    if n_feat == 0:
+        return {"feature_dim": 0, "test_coverage": 0.0, "test_wracc": 0.0, "test_auroc": 0.5, "extracted_rule": "<EMPTY>"}
+
+    y_c = y_tr - y_tr.mean()
+    single_scores = (X_tr.astype(np.float64) * y_c[:, None]).mean(axis=0)
+    top_cand = np.argsort(single_scores)[::-1][: min(64, n_feat)]
+
+    beam: List[Tuple[float, Tuple[int, ...], np.ndarray]] = [(0.0, (), np.ones(n_tr, dtype=bool))]
+    best_rule: Tuple[float, Tuple[int, ...]] = (-1e9, ())
+    for _ in range(max_rule_len):
+        cands: List[Tuple[float, Tuple[int, ...], np.ndarray]] = []
+        seen = set()
+        for _, tup, mask in beam:
+            for fidx in top_cand:
+                fi = int(fidx)
+                if fi in tup:
+                    continue
+                ntup = tuple(sorted(tup + (fi,)))
+                if ntup in seen:
+                    continue
+                seen.add(ntup)
+                nmask = mask & X_tr[:, fi]
+                if nmask.sum() < 5:
+                    continue
+                sc = wracc(y_tr, nmask.astype(np.float64))
+                cands.append((sc, ntup, nmask))
+                if sc > best_rule[0]:
+                    best_rule = (sc, ntup)
+        if not cands:
+            break
+        cands.sort(key=lambda t: t[0], reverse=True)
+        beam = cands[:beam_width]
+
+    chosen = best_rule[1]
+    if chosen:
+        pred_te = np.all(X_te[:, list(chosen)], axis=1)
+        raw_feats = [vocab[c] for c in chosen]
+    else:
+        pred_te = np.zeros(len(test_idx), dtype=bool)
+        raw_feats = []
+
+    out: Dict[str, object] = {
+        "feature_dim": int(n_feat),
+        "test_coverage": float(pred_te.mean()),
+        "test_wracc": wracc(y_te, pred_te.astype(np.float64)),
+        "test_auroc": auroc(y_te, pred_te.astype(np.float64)),
+        "extracted_rule": " AND ".join(raw_feats) if raw_feats else "<EMPTY>",
+    }
+    if s_true_all is not None:
+        out["test_jaccard_S_star"] = jaccard_index(pred_te, s_true_all[test_idx])
+    if true_witems:
+        atomics = _expand_compound_witems(raw_feats)
+        out["rule_f1"] = rule_recovery_f1(atomics, true_witems)["f1"]
+    return out
+
+
+def run_relaggs_baseline(
+    dataset: RelationalDataset,
+    train_idx: np.ndarray,
+    test_idx: np.ndarray,
+    max_hops: int = 3,
+    beam_width: int = 10,
+    max_rule_len: int = 3,
+) -> Dict[str, object]:
+    """RELAGGS-style Aggregate Propositionalization (Krogel & Wrobel, 2001; Knobbe et al., 2001).
+
+    Computes per-entity aggregate features across linked child tables:
+      - COUNT(table) >= q and COUNT(witem) >= k (for k in {1, 2, 3})
+      - FRAC(witem) >= threshold (train-fit quantiles over child-row frequencies)
+      - MEAN / SUM / MAX / MIN over any numeric columns in linked child tables (train-fit quantiles)
+    followed by Beam-Search Subgroup Discovery.
+    """
+    from sqrt_sd.data.witemizer import _build_indexes, _extract_neighborhood, format_atomic_witem
+
+    dataset.validate()
+    schema = dataset.schema
+    row_by_pk, adj = _build_indexes(dataset)
+    target_df = dataset.tables[schema.target_table]
+    t_pks = target_df[schema.tables[schema.target_table].primary_key].tolist()
+    n_ent = len(t_pks)
+
+    # Identify numeric columns in non-target tables for MEAN/SUM/MAX/MIN aggregation
+    numeric_cols: Dict[str, List[str]] = {}
+    for tname, tdf in dataset.tables.items():
+        if tname == schema.target_table:
+            continue
+        spec = schema.tables[tname]
+        excluded = {spec.primary_key} | {fk.child_col for fk in schema.foreign_keys if fk.child_table == tname}
+        import pandas as pd
+
+        ncols = [
+            c for c in tdf.columns
+            if c not in excluded and pd.api.types.is_numeric_dtype(tdf[c])
+        ]
+        if ncols:
+            numeric_cols[tname] = ncols
+
+    # Collect per-entity raw aggregate dictionaries
+    count_feats: Dict[str, np.ndarray] = {}
+    num_aggs: Dict[str, np.ndarray] = {}
+    tbl_counts: Dict[str, np.ndarray] = {t: np.zeros(n_ent, dtype=np.float64) for t in dataset.tables if t != schema.target_table}
+
+    for i, t_pk in enumerate(t_pks):
+        entities, _ = _extract_neighborhood(schema.target_table, t_pk, adj, max_hops=max_hops)
+        per_tbl_vals: Dict[Tuple[str, str], List[float]] = {}
+        for tbl_name, pk_val, _ in entities:
+            spec = schema.tables[tbl_name]
+            row = row_by_pk[tbl_name][pk_val]
+            if tbl_name != schema.target_table:
+                tbl_counts[tbl_name][i] += 1.0
+                for nc in numeric_cols.get(tbl_name, ()):
+                    val = row[nc]
+                    if val is not None and not (isinstance(val, float) and np.isnan(val)):
+                        per_tbl_vals.setdefault((tbl_name, nc), []).append(float(val))
+            for col in spec.feature_columns:
+                val = row[col]
+                if val is None or (isinstance(val, float) and np.isnan(val)):
+                    continue
+                w = format_atomic_witem(tbl_name, col, val)
+                if w not in count_feats:
+                    count_feats[w] = np.zeros(n_ent, dtype=np.float64)
+                count_feats[w][i] += 1.0
+        for (tbl_name, nc), vals in per_tbl_vals.items():
+            arr = np.asarray(vals, dtype=np.float64)
+            for op_name, op_val in (
+                ("AVG", float(arr.mean())),
+                ("SUM", float(arr.sum())),
+                ("MAX", float(arr.max())),
+                ("MIN", float(arr.min())),
+            ):
+                k = f"{op_name}({tbl_name}.{nc})"
+                if k not in num_aggs:
+                    num_aggs[k] = np.full(n_ent, np.nan, dtype=np.float64)
+                num_aggs[k][i] = op_val
+
+    # Binarize all aggregate features strictly using training-split thresholds (zero test leakage!)
+    bin_cols: List[np.ndarray] = []
+    bin_names: List[str] = []
+
+    for w, cnt in sorted(count_feats.items()):
+        max_tr = int(cnt[train_idx].max())
+        for thr in (1, 2, 3):
+            if thr <= max_tr:
+                col_m = cnt >= thr
+                if 0 < col_m[train_idx].sum() < len(train_idx):
+                    bin_cols.append(col_m)
+                    bin_names.append(f"COUNT({w})>={thr}")
+
+    for tname, cnt in sorted(tbl_counts.items()):
+        qs = np.unique(np.quantile(cnt[train_idx], [0.25, 0.5, 0.75]))
+        for q in qs:
+            col_m = cnt >= q
+            if 0 < col_m[train_idx].sum() < len(train_idx):
+                bin_cols.append(col_m)
+                bin_names.append(f"COUNT({tname})>={q:.1f}")
+
+    for k, vals in sorted(num_aggs.items()):
+        tr_valid = vals[train_idx]
+        tr_valid = tr_valid[~np.isnan(tr_valid)]
+        if len(tr_valid) < 5:
+            continue
+        for q in np.unique(np.quantile(tr_valid, [0.25, 0.5, 0.75])):
+            col_m = (~np.isnan(vals)) & (vals >= q)
+            if 0 < col_m[train_idx].sum() < len(train_idx):
+                bin_cols.append(col_m)
+                bin_names.append(f"{k}>={q:.2f}")
+
+    X_bin = np.stack(bin_cols, axis=1) if bin_cols else np.zeros((n_ent, 0), dtype=bool)
+    y = target_df[schema.target_column].to_numpy(dtype=np.float64)
+    s_true = target_df[schema.subgroup_column].to_numpy(dtype=bool) if schema.subgroup_column else None
+    return _beam_sd_from_binary_matrix(
+        X_bin,
+        bin_names,
+        y,
+        train_idx,
+        test_idx,
+        beam_width=beam_width,
+        max_rule_len=max_rule_len,
+        s_true_all=s_true,
+        true_witems=schema.ground_truth.get("true_witems"),
+    )
+
+
+def run_rsd_treeliker_baseline(
+    dataset: RelationalDataset,
+    train_idx: np.ndarray,
+    test_idx: np.ndarray,
+    max_hops: int = 2,
+    min_support: float = 0.03,
+    max_features: int = 50_000,
+) -> Dict[str, object]:
+    """RSD / TreeLiker-style non-redundant existential tree-clause construction + BeamSD.
+
+    Enumerates connected tree-shaped existential conjunctive clauses up to `max_hops`
+    (1-row attribute conjunctions and 2-table FK-linked existential joins), prunes clauses
+    below `min_support` or identical in training coverage (TreeLiker/HiFi redundancy pruning),
+    and scores the resulting relational feature matrix with BeamSD.
+    """
+    X_sparse, vocab = wordification_feature_matrix(
+        dataset,
+        word_att_length=min(2, max_hops),
+        max_hops=max_hops,
+        cross_table=(max_hops >= 2),
+        max_features=max_features,
+    )
+    X_bin = (X_sparse.toarray() > 0).astype(bool)
+    n_tr = len(train_idx)
+    min_cnt = max(3, int(round(min_support * n_tr)))
+
+    # TreeLiker / HiFi-style support + exact training-extension redundancy pruning
+    keep_cols: List[int] = []
+    seen_ext: set[bytes] = set()
+    for j in range(X_bin.shape[1]):
+        tr_col = X_bin[train_idx, j]
+        c = int(tr_col.sum())
+        if c < min_cnt or c >= n_tr:
+            continue
+        sig = np.packbits(tr_col).tobytes()
+        if sig in seen_ext:
+            continue
+        seen_ext.add(sig)
+        keep_cols.append(j)
+
+    X_pruned = X_bin[:, keep_cols] if keep_cols else np.zeros((X_bin.shape[0], 0), dtype=bool)
+    vocab_pruned = [vocab[j] for j in keep_cols]
+    target_df = dataset.tables[dataset.schema.target_table]
+    y = target_df[dataset.schema.target_column].to_numpy(dtype=np.float64)
+    s_true = (
+        target_df[dataset.schema.subgroup_column].to_numpy(dtype=bool)
+        if dataset.schema.subgroup_column
+        else None
+    )
+    res = _beam_sd_from_binary_matrix(
+        X_pruned,
+        vocab_pruned,
+        y,
+        train_idx,
+        test_idx,
+        s_true_all=s_true,
+        true_witems=dataset.schema.ground_truth.get("true_witems"),
+    )
+    res["raw_feature_dim"] = int(X_bin.shape[1])
+    res["pruned_feature_dim"] = int(X_pruned.shape[1])
+    return res
+
+
+def run_wordification_corr_emm_baseline(
+    dataset: RelationalDataset,
+    train_idx: np.ndarray,
+    test_idx: np.ndarray,
+    word_att_length: int = 1,
+    cross_table: bool = False,
+    beam_width: int = 10,
+    max_rule_len: int = 3,
+    direction: str = "abs",
+) -> Dict[str, object]:
+    """Wordification + Beam-Search Correlation EMM (Duivesteijn et al., 2016)."""
+    X_sparse, vocab = wordification_feature_matrix(
+        dataset,
+        word_att_length=word_att_length,
+        max_hops=3,
+        cross_table=cross_table,
+        max_features=50_000,
+    )
+    X_bin = (X_sparse.toarray() > 0).astype(bool)
+    target_df = dataset.tables[dataset.schema.target_table]
+    y1 = target_df[dataset.schema.target_column].to_numpy(dtype=np.float64)
+    assert dataset.schema.treatment_column is not None
+    y2 = target_df[dataset.schema.treatment_column].to_numpy(dtype=np.float64)
+
+    X_tr, y1_tr, y2_tr = X_bin[train_idx], y1[train_idx], y2[train_idx]
+    X_te, y1_te, y2_te = X_bin[test_idx], y1[test_idx], y2[test_idx]
+    n_tr, n_feat = X_tr.shape
+
+    def _corr_score(mask: np.ndarray, a: np.ndarray, b: np.ndarray) -> Tuple[float, float, float]:
+        n_in = int(mask.sum())
+        n_out = int((~mask).sum())
+        if n_in < 10 or n_out < 10:
+            return -1e9, 0.0, 0.0
+        r_in = float(np.corrcoef(a[mask], b[mask])[0, 1])
+        r_out = float(np.corrcoef(a[~mask], b[~mask])[0, 1])
+        if np.isnan(r_in) or np.isnan(r_out):
+            return -1e9, 0.0, 0.0
+        p = n_in / float(len(mask))
+        diff = r_in - r_out
+        val = diff if direction == "higher" else (-diff if direction == "lower" else abs(diff))
+        return float(p * (1.0 - p) * val), r_in, r_out
+
+    single_sc = np.array([_corr_score(X_tr[:, j], y1_tr, y2_tr)[0] for j in range(n_feat)])
+    top_cand = np.argsort(single_sc)[::-1][: min(48, n_feat)]
+
+    beam: List[Tuple[float, Tuple[int, ...], np.ndarray]] = [(0.0, (), np.ones(n_tr, dtype=bool))]
+    best_rule: Tuple[float, Tuple[int, ...]] = (-1e9, ())
+    for _ in range(max_rule_len):
+        cands: List[Tuple[float, Tuple[int, ...], np.ndarray]] = []
+        seen = set()
+        for _, tup, mask in beam:
+            for fidx in top_cand:
+                fi = int(fidx)
+                if fi in tup:
+                    continue
+                ntup = tuple(sorted(tup + (fi,)))
+                if ntup in seen:
+                    continue
+                seen.add(ntup)
+                nmask = mask & X_tr[:, fi]
+                sc, _, _ = _corr_score(nmask, y1_tr, y2_tr)
+                if sc <= -1e8:
+                    continue
+                cands.append((sc, ntup, nmask))
+                if sc > best_rule[0]:
+                    best_rule = (sc, ntup)
+        if not cands:
+            break
+        cands.sort(key=lambda t: t[0], reverse=True)
+        beam = cands[:beam_width]
+
+    chosen = best_rule[1]
+    if chosen:
+        pred_te = np.all(X_te[:, list(chosen)], axis=1)
+        raw_feats = [vocab[c] for c in chosen]
+    else:
+        pred_te = np.zeros(len(test_idx), dtype=bool)
+        raw_feats = []
+
+    te_sc, r_in, r_out = _corr_score(pred_te, y1_te, y2_te)
+    r_glob = float(np.corrcoef(y1_te, y2_te)[0, 1])
+    out: Dict[str, object] = {
+        "feature_dim": int(n_feat),
+        "test_coverage": float(pred_te.mean()),
+        "test_corr_in": round(r_in, 4),
+        "test_corr_out": round(r_out, 4),
+        "test_corr_global": round(r_glob, 4),
+        "test_corr_diff": round(r_in - r_out, 4),
+        "test_corr_emm_score": round(max(0.0, te_sc), 4),
+        "extracted_rule": " AND ".join(raw_feats) if raw_feats else "<EMPTY>",
+    }
+    if dataset.schema.subgroup_column:
+        s_true = target_df[dataset.schema.subgroup_column].to_numpy(dtype=bool)[test_idx]
+        out["test_jaccard_S_star"] = jaccard_index(pred_te, s_true)
+    if dataset.schema.ground_truth.get("true_witems"):
+        atomics = _expand_compound_witems(raw_feats)
+        out["rule_f1"] = rule_recovery_f1(atomics, dataset.schema.ground_truth["true_witems"])["f1"]
+    return out
