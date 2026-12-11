@@ -38,14 +38,24 @@ def wracc_loss(
         soft_wracc = (memberships * weighted_diff).sum(dim=0)
     loss = -soft_wracc.mean()
     if bce_weight > 0.0 and logits is not None:
+        # Prior-balanced ("WRAcc-aligned") auxiliary BCE weighted by |y_i - y_bar|:
+        # positives get weight (1 - y_bar), negatives get weight y_bar.
+        # Its Bayes-optimal threshold is P(y=1|x) > y_bar (matching WRAcc), rather than
+        # classification accuracy's P(y=1|x) > 0.50, so probabilistic risk cohorts with
+        # y_bar < P(y=1|S*) < 0.50 are amplified instead of suppressed.
         y_exp = y_f.unsqueeze(-1).expand_as(logits)
         if sample_weights is None:
-            loss = loss + bce_weight * F.binary_cross_entropy_with_logits(logits, y_exp)
+            p0 = y_f.mean().clamp(1e-4, 1.0 - 1e-4)
+            w_bal = torch.where(y_f > 0.5, 1.0 - p0, p0).unsqueeze(-1)
+            bce = (F.binary_cross_entropy_with_logits(logits, y_exp, reduction="none") * w_bal).mean()
+            loss = loss + bce_weight * (2.0 * bce)
         else:
             w = sample_weights.to(memberships.dtype)
             w_sum = w.sum().clamp(min=1e-6)
+            p0 = ((w * y_f).sum() / w_sum).clamp(1e-4, 1.0 - 1e-4)
+            w_bal = torch.where(y_f > 0.5, 1.0 - p0, p0)
             bce_per = F.binary_cross_entropy_with_logits(logits, y_exp, reduction="none").mean(dim=-1)
-            loss = loss + bce_weight * (bce_per * w).sum() / w_sum
+            loss = loss + bce_weight * (2.0 * (bce_per * w * w_bal).sum() / w_sum)
     return loss
 
 

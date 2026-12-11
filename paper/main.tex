@@ -52,7 +52,7 @@ Relational subgroup discovery (RSD) and Exceptional Model Mining (EMM) are super
 
 Traditional propositionalization bridges relational databases and flat learners, yet faces an enduring trade-off. Symbolic methods (LINUS, WARMR/Aleph, RSD, TreeLiker, RELAGGS, and multi-table Wordification) preserve explicit variable binding or aggregate statistics, but generating compound features across wide, multi-table schemas causes combinatorial blowup in both table width and table depth. Conversely, bag-of-witems embeddings such as PropStar scale linearly in vocabulary size, yet discard entity identity and fail whenever two attributes must hold on the \emph{same} linked record.
 
-We bridge these paradigms by observing that an encoder-only Transformer over \emph{entity-indexed atomic witems} performs differentiable dyadic predicate invention analogous to Metagol's Chain metarule. We introduce the \textbf{Sparse Subgroup-Query Relational Transformer (\SQRT{})}, combining strict schema-masked self-attention, multi-quantifier pooling (monotone existential $\exists$ pooling plus gated conditional \code{AVG} and \code{COUNT}/\code{SUM} aggregates), differentiable scientific language bias (nuisance orthogonality and soft actionability costs), general EMM objectives (Correlation and Regression-Slope EMM), Prolog rule extraction, and Minimum Description Length (MDL) stopping. Across seven synthetic stress tests, ten real-world datasets (including classic ILP, RDM, Popper, SSD++/DSSD, and Windsor Housing EMM), and comparisons against intra-row and cross-table Wordification, RELAGGS, RSD/TreeLiker, and PropStar, \SQRT{} avoids a $150{,}000+$-feature multi-table blowup, solves conditional relational aggregates where baselines sit at chance, improves real multi-table subgroup quality via hybrid aggregation, and outperforms Wordification by $2.2\times\text{--}7.8\times$ on out-of-sample Windsor Housing Correlation EMM.
+We bridge these paradigms by observing that an encoder-only Transformer over \emph{entity-indexed atomic witems} performs differentiable dyadic predicate invention analogous to Metagol's Chain metarule. We introduce the \textbf{Sparse Subgroup-Query Relational Transformer (\SQRT{})}, combining strict schema-masked self-attention, multi-quantifier pooling (monotone existential $\exists$ pooling plus gated conditional \code{AVG} and \code{COUNT}/\code{SUM} aggregates), differentiable scientific language bias (nuisance orthogonality and soft actionability costs), general EMM objectives (Correlation and Regression-Slope EMM), Prolog rule extraction, and Minimum Description Length (MDL) stopping. Across eight synthetic stress tests, ten real-world datasets (classic ILP, RDM, Popper, SSD++/DSSD, and Windsor Housing EMM), and head-to-head comparisons against propositionalizers (intra-row/cross-table Wordification, RELAGGS, RSD/TreeLiker, PropStar), explicit two-stage \code{Propositionalization $\to$ DSSD} and \code{Propositionalization $\to$ SSD++}, and first-order ILP (real SWI-Prolog Metagol and noise-tolerant Popper-ILP), \SQRT{} avoids a $150{,}000+$-feature multi-table blowup, solves conditional relational aggregates where baselines sit at chance, outperforms explicit two-stage DSSD/SSD++ and ILP on 6 of 8 real benchmarks, and outperforms Wordification by $2.2\times\text{--}7.8\times$ on out-of-sample Windsor Housing Correlation EMM.
 
 \keywords{Relational Subgroup Discovery \and Exceptional Model Mining \and Propositionalization \and Wordification \and Predicate Invention \and Complex Aggregates.}
 \end{abstract}
@@ -106,7 +106,7 @@ This paper shows that a shallow Transformer operating over \emph{entity-indexed 
 \begin{enumerate}
   \item \textbf{Conceptual bridge and propositionalization positioning (Sections~\ref{sec:example}--\ref{sec:theory}):} We illustrate pre-join vs.\ post-join existential projection on concrete tables, compare \SQRT{} against LINUS, WARMR/Aleph, RSD, TreeLiker, RELAGGS, intra-row and cross-table Wordification, and PropStar, link schema-masked self-attention to Metagol's Chain metarule, and map ILP language biases onto differentiable levers.
   \item \textbf{The \SQRT{} framework with complex aggregates, general EMM, Prolog rules, and MDL stopping (Section~\ref{sec:method}):} We pair strict schema-masked self-attention with monotone sparse-max existential pooling \emph{and} gated conditional \code{AVG}/\code{COUNT} aggregate heads, shift-invariant nuisance-orthogonal loss, general EMM losses (Correlation EMM and Regression-Slope EMM), soft rollout-cost bias, Prolog rule extraction, and Bayesian/MDL stopping~\cite{proenca2022robust}.
-  \item \textbf{Comprehensive empirical evaluation (Section~\ref{sec:experiments}):} We benchmark \SQRT{} against intra-row and cross-table Wordification, RELAGGS, RSD/TreeLiker, and PropStar across seven synthetic stress tests (co-reference, cross-cutting zoo, actionable bias, conditional \code{COUNT}/\code{AVG} aggregates, Correlation EMM, Regression-Slope EMM, and Planted-$K^*$ MDL), ten real-world datasets (classic ILP, RDM, Popper, SSD++/DSSD, and Windsor Housing EMM), and multi-axis scaling benchmarks.
+  \item \textbf{Comprehensive empirical evaluation (Section~\ref{sec:experiments}):} We benchmark \SQRT{} against propositionalizers (intra-row and cross-table Wordification, RELAGGS, RSD/TreeLiker, PropStar), explicit two-stage \code{Propositionalization $\to$ DSSD} and \code{Propositionalization $\to$ SSD++}, and first-order ILP (real SWI-Prolog Metagol and noise-tolerant Popper-ILP) across eight synthetic stress tests (including noise sensitivity and probabilistic risk cohorts), ten real-world datasets, and multi-axis scaling benchmarks.
 \end{enumerate}
 
 % ============================================================================
@@ -318,13 +318,13 @@ letting the model automatically discover whether a dataset needs existential rul
 \subsection{Differentiable Objectives for SD, General EMM, and Language Bias}
 
 \paragraph{1. Weighted Relative Accuracy and DSSD Covering (Binary SD).}
-For binary labels $y \in \{0, 1\}$ and covering weights $w_i \ge 0$, we minimize negative weighted WRAcc~\cite{lavrac2004cn2sd} plus a small BCE term ($\lambda_{\text{bce}} \in [0.05, 0.20]$) that prevents vanishing sigmoid gradients:
+For binary labels $y \in \{0, 1\}$ and covering weights $w_i \ge 0$, we minimize negative weighted WRAcc~\cite{lavrac2004cn2sd} plus a small \emph{prior-balanced} auxiliary BCE term ($\lambda_{\text{bce}} \in [0.05, 0.20]$) that prevents vanishing sigmoid gradients:
 \begin{equation}
-  \mathcal{L}_{\text{WRAcc}} = -\frac{\sum_{i=1}^{B} w_i\, s_k(x_i)\,(y_i - \bar{y}_w)}{\sum_{i=1}^{B} w_i} + \lambda_{\text{bce}}\,\mathrm{BCE}_w(\ell_k, y),
+  \mathcal{L}_{\text{WRAcc}} = -\frac{\sum_{i=1}^{B} w_i\, s_k(x_i)\,(y_i - \bar{y}_w)}{\sum_{i=1}^{B} w_i} + \lambda_{\text{bce}}\,\frac{2\sum_{i=1}^{B} w_i\,|y_i - \bar{y}_w|\,\mathrm{BCE}(\ell_{k,i}, y_i)}{\sum_{i=1}^{B} w_i},
   \qquad \bar{y}_w = \frac{\sum_i w_i y_i}{\sum_i w_i}.
   \label{eq:wracc}
 \end{equation}
-For diverse subgroup set discovery~\cite{vanleeuwen2012dssd} with user-chosen overlap $\gamma \in [0, 1]$, sequential covering updates positive weights after each accepted hard rule $r_k$ via $w_i \leftarrow w_i \cdot \gamma^{r_k(x_i)}$, paired with a description-diversity penalty over rollout profiles.
+Weighting positives by $1 - \bar{y}_w$ and negatives by $\bar{y}_w$ (compactly, $|y_i - \bar{y}_w|$) aligns the auxiliary BCE's Bayes-optimal threshold with WRAcc ($P(y=1 \mid x) > \bar{y}_w$) rather than classification accuracy ($0.50$), so probabilistic risk cohorts with $\bar{y}_w < P(y=1 \mid S^*) < 0.50$ are amplified rather than suppressed. For diverse subgroup set discovery~\cite{vanleeuwen2012dssd} with user-chosen overlap $\gamma \in [0, 1]$, sequential covering updates positive weights after each accepted hard rule $r_k$ via $w_i \leftarrow w_i \cdot \gamma^{r_k(x_i)}$, paired with a description-diversity penalty over rollout profiles.
 
 \paragraph{2. Shift-Invariant Nuisance-Orthogonal Objective.}
 Given known confounders $Z$, we fit $M_0(y \mid Z)$ strictly on the training split to obtain residuals $r_i = y_i - \hat{p}_0(Z_i)$ and minimize:
@@ -358,7 +358,7 @@ From trained \SQRT{} models, we reconstruct explicit Prolog clauses in three det
 \section{Experimental Evaluation}
 \label{sec:experiments}
 
-We evaluate \SQRT{} across seven synthetic stress tests (verified by automated leakage guardrails), ten real-world benchmarks, and five propositionalization baselines: \textbf{Intra-row Wordification ($n=1, 2$)}, \textbf{Cross-Table Wordification ($n=2, 3$)}, \textbf{RELAGGS} (\code{COUNT}, \code{AVG}, \code{SUM}, \code{MIN}, \code{MAX} aggregates over linked child tables), \textbf{RSD/TreeLiker} (support- and redundancy-pruned existential tree clauses), and \textbf{PropStar} (bag-of-witems embeddings). All synthetic runs report Mean $\pm$ SD across 3 seeds; real datasets use 5-fold CV. Every experiment ran locally on a single 10-core Apple Silicon laptop CPU.
+We evaluate \SQRT{} across eight synthetic stress tests (verified by automated leakage guardrails), ten real-world benchmarks, and three families of baselines: (1)~propositionalizers---\textbf{Intra-row Wordification ($n=1, 2$)}, \textbf{Cross-Table Wordification ($n=2, 3$)}, \textbf{RELAGGS}, \textbf{RSD/TreeLiker}, and \textbf{PropStar}; (2)~explicit two-stage subgroup discovery---\textbf{\code{Propositionalization $\to$ DSSD}}~\cite{vanleeuwen2012dssd} and \textbf{\code{Propositionalization $\to$ SSD++}}~\cite{proenca2022robust}; and (3)~first-order ILP---\textbf{real SWI-Prolog Metagol}~\cite{muggleton2015metagol} and \textbf{Noisy Popper-ILP}~\cite{cropper2021popper,hocquette2024maxsynth}. All synthetic runs report Mean $\pm$ SD across 3 seeds; real datasets use 5-fold CV. Every experiment ran locally on a single 10-core Apple Silicon laptop CPU.
 
 \subsection{Multi-Table Wordification, Expanded Baselines, and Scaling Across Tables}
 
@@ -649,6 +649,93 @@ Mushroom & 8124 & $0.194 \pm 0.004$ & --- & --- & $0.249 \pm 0.000$ & $\mathbf{0
   \label{fig:real}
 \end{figure}
 
+\subsection{Explicit Two-Stage SD (Propositionalization $\to$ DSSD / SSD++) and First-Order ILP (Metagol \& Noisy Popper-ILP)}
+\label{sec:sd_ilp_compare}
+
+A natural question is how \SQRT{} compares directly against modern propositional subgroup-set learners---specifically \textbf{DSSD}~\cite{vanleeuwen2012dssd} and \textbf{SSD++}~\cite{proenca2022robust}---and against first-order Inductive Logic Programming (ILP) systems such as \textbf{Metagol}~\cite{muggleton2015metagol} and \textbf{Popper}~\cite{cropper2021popper}. Comparing all three families side by side exposes two structural boundaries:
+\begin{enumerate}
+  \item \textbf{DSSD and SSD++ require an explicit Stage-1 propositionalizer on relational databases.} Neither algorithm accepts multi-table foreign-key schemas natively. We therefore make the two-stage pipeline completely explicit---\code{Stage~1 (Propositionalizer)} $\to$ \code{Stage~2 (DSSD or SSD++)}---testing atomic Wordification (\code{W1}), Cross-Table Wordification (\code{Cross2}), and direct one-hot encoding on single-table datasets, while reporting Stage-1 feature dimensionality.
+  \item \textbf{First-order ILP operates natively on relational tables, but collides with noise and with the classification-vs.-SD distinction.} We execute \textbf{real SWI-Prolog Metagol} (\code{metagol.pl} with \code{ident}, \code{conj}, \code{precon}, and \code{chain} metarules) directly on exported Prolog facts, alongside a \textbf{Noisy Popper-ILP} baseline (Generate-Test-Constrain over first-order clauses maximizing classification accuracy $\mathrm{TP}+\mathrm{TN}$ with branch-and-bound specialization pruning, as in MaxSynth~\cite{hocquette2024maxsynth}).
+\end{enumerate}
+
+\paragraph{1. Noise Sensitivity and Probabilistic Risk Cohorts (Table~\ref{tab:noise_ilp}).}
+We evaluate all methods on the 3-table co-reference task ($d=2$, $C=4$, $N=1{,}500$) under $0\%, 5\%, 15\%, 25\%$ symmetric label-flip noise, plus a classic \emph{probabilistic subgroup discovery} regime where $P(y=1 \mid S^*) = 0.45$ versus $P(y=1 \mid \neg S^*) = 0.10$ ($4.5\times$ lift, yet below $50\%$ absolute purity):
+\begin{itemize}
+  \item \textbf{Real Metagol excels at 0\% noise, then collapses immediately:} At $0\%$ noise, SWI-Prolog Metagol solves $3/3$ seeds in $0.9\text{--}2.5$\,s ($\WRAcc = 0.188$) by inventing exact intermediate predicates:
+\begin{lstlisting}[language=Prolog]
+% Real SWI-Prolog Metagol output on 3-table d=2 (0% noise):
+target(A)   :- has_relatives(A, B), target_1(B).
+target_1(A) :- relatives_role_mother(A), target_2(A).
+target_2(A) :- has_workplaces(A, B), workplaces_org_type_hospital(B).
+\end{lstlisting}
+  Yet at just \textbf{$5\%$ noise} (and $15\%$, $25\%$, and probabilistic lift), exact consistency fails completely ($0/3$ solved, $\WRAcc = 0.000$).
+  \item \textbf{Noisy Popper-ILP survives flip noise, but fails probabilistic subgroup discovery:} Maximizing $\mathrm{TP}+\mathrm{TN}$ handles symmetric flip noise up to $25\%$ (since $P(y=1 \mid S^*) = 0.75 > 0.50$), yet \textbf{collapses on \code{Prob.\ 45\% vs.\ 10\%} ($\WRAcc = 0.005$)}! Because $0.45 < 0.50$, predicting $y=1$ on $S^*$ incurs more false positives than true positives, so classification-accuracy ILP prefers the empty rule---illustrating why classification ILP is fundamentally distinct from subgroup discovery.
+  \item \textbf{Stage-1 gating of DSSD/SSD++ vs.\ \SQRT{}'s noise-variance trade-off:} Under atomic Stage-1 propositionalization (\code{W1 $\to$ SSD++}, dim $46$), SSD++ scores $0.000$ across all five regimes because Stage~1 erased entity co-reference. With \code{Cross2} Stage~1 (dim $991$, already $21.5\times$ wider than atomic tokens at $C=4$), both \code{Cross2 $\to$ DSSD} and \code{Cross2 $\to$ SSD++} handle noise and probabilistic lift cleanly. End-to-end \SQRT{} (using only the $46$ atomic tokens) matches the exact ceiling on $3/3$ seeds at $0\%$ and $5\%$ noise (Rule F1 $1.00$), recovers the exact 3-table Prolog clause on $2/3$ seeds at $15\%$ and $25\%$ noise, and on $1/3$ seeds on low-SNR \code{Prob.\ 45\% vs.\ 10\%} (hitting exact $\WRAcc = 0.053$, Jaccard $0.990$, F1 $1.00$ on seed 42, while two seeds overfit noisy labels at $N=1{,}500$).
+\end{itemize}
+
+\begin{table}[tb]
+\centering
+\caption{Noise sensitivity ($0\%\text{--}25\%$ flip noise) and probabilistic risk-cohort discovery ($P(y=1\mid S^*)=0.45$ vs.\ $0.10$) on 3-table $d=2$ ($N=1{,}500$, $C=4$, Test WRAcc Mean $\pm$ SD across 3 seeds). Stage-1 feature dimensions: \code{W1} $=46$, \code{Cross2} $=991$; \SQRT{} uses $46$ atomic tokens end-to-end.}
+\label{tab:noise_ilp}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Regime} & \textbf{Real Metagol} & \textbf{Popper-Noisy} & \textbf{W1 $\to$ SSD++} & \textbf{Cross2 $\to$ DSSD} & \textbf{Cross2 $\to$ SSD++} & \textbf{\SQRT{} (End-to-End)} \\
+\midrule
+$0\%$ noise & $\mathbf{0.188 \pm 0.000}$ (3/3) & $\mathbf{0.188 \pm 0.000}$ & $0.000 \pm 0.000$ & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{0.188 \pm 0.000}$ (3/3 F1=1) \\
+$5\%$ noise & $0.000 \pm 0.000$ (0/3) & $\mathbf{0.171 \pm 0.005}$ & $0.000 \pm 0.000$ & $\mathbf{0.171 \pm 0.005}$ & $\mathbf{0.171 \pm 0.005}$ & $\mathbf{0.171 \pm 0.005}$ (3/3 F1=1) \\
+$15\%$ noise & $0.000 \pm 0.000$ (0/3) & $\mathbf{0.130 \pm 0.002}$ & $0.000 \pm 0.000$ & $\mathbf{0.130 \pm 0.002}$ & $\mathbf{0.130 \pm 0.002}$ & $0.091 \pm 0.053$ (2/3 F1=1) \\
+$25\%$ noise & $0.000 \pm 0.000$ (0/3) & $\mathbf{0.090 \pm 0.013}$ & $0.000 \pm 0.000$ & $\mathbf{0.090 \pm 0.013}$ & $\mathbf{0.090 \pm 0.013}$ & $0.048 \pm 0.043$ (2/3 F1=1) \\
+Prob.\ 45\% vs.\ 10\% & $0.000 \pm 0.000$ (0/3) & $0.005 \pm 0.002$ & $0.000 \pm 0.000$ & $\mathbf{0.065 \pm 0.008}$ & $\mathbf{0.065 \pm 0.008}$ & $0.010 \pm 0.032$ (1/3 F1=1) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\paragraph{2. Planted-$K^*$ Pattern-Explosion Control (Table~\ref{tab:planted_dssd_ssdpp}).}
+Comparing explicit two-stage SD directly against \SQRT{}+MDL on Planted-$K^*$ ($K^* \in \{0,1,2,3\}$, $K_{\max}=5$) highlights three clear behaviors: (1)~\code{W1 $\to$ SSD++} halts at $\hat{K}=0$ for every $K^*$ (Stage~1 lost co-reference); (2)~fixed-$K$ \code{Cross2 $\to$ DSSD} ($K=5$) always emits all $5$ rules (F1 $0.00\text{--}0.57$), confirming pattern explosion without MDL stopping; and (3)~\code{Cross2 $\to$ SSD++} achieves exact $\hat{K}=K^*$ (F1 $1.00$) once Stage~1 builds $399\text{--}499$ compound features, while end-to-end \SQRT{}+MDL achieves nearly identical stopping discipline ($\hat{K}=0, 1, 1.67, 3$; F1 $0.89\text{--}1.00$) without any Stage-1 compound matrix.
+
+\begin{table}[tb]
+\centering
+\caption{Planted-$K^*$ pattern-explosion control ($K_{\max}=5$, Mean $\pm$ SD across 3 seeds): explicit two-stage \code{Prop $\to$ DSSD/SSD++} vs.\ end-to-end \SQRT{}+MDL.}
+\label{tab:planted_dssd_ssdpp}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{ccccc}
+\toprule
+$K^*$ & \textbf{W1 $\to$ SSD++} ($\hat{K}$ / F1) & \textbf{Cross2 $\to$ DSSD ($K=5$)} ($\hat{K}$ / F1) & \textbf{Cross2 $\to$ SSD++} ($\hat{K}$ / F1, dim) & \textbf{\SQRT{}+MDL (Ours)} ($\hat{K}$ / F1) \\
+\midrule
+0 & $0.00$ / $\mathbf{1.00}$ & $5.00$ / $0.00$ & $0.00$ / $\mathbf{1.00}$ (448) & $\mathbf{0.00}$ / $\mathbf{1.00}$ \\
+1 & $0.00$ / $0.00$ & $5.00$ / $0.33$ & $\mathbf{1.00}$ / $\mathbf{1.00}$ (399) & $\mathbf{1.00}$ / $\mathbf{1.00}$ \\
+2 & $0.00$ / $0.00$ & $5.00$ / $0.57$ & $\mathbf{2.00}$ / $\mathbf{1.00}$ (448) & $1.67$ / $0.89$ \\
+3 & $0.00$ / $0.00$ & $5.00$ / $0.50$ & $\mathbf{3.00}$ / $\mathbf{1.00}$ (499) & $\mathbf{3.00}$ / $0.89$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\paragraph{3. Explicit Two-Stage DSSD / SSD++ and ILP on Eight Real Datasets (Table~\ref{tab:real_sd_ilp}).}
+Across eight real datasets (5-fold CV), \textbf{\SQRT{} / \SQRT{}-Hybrid outperforms explicit \code{Prop $\to$ DSSD}, \code{Prop $\to$ SSD++}, \code{Popper-Noisy}, and \code{Metagol} on 6 of 8 datasets}: \code{Mutagenesis-188} ($0.174$ vs.\ $0.168$), \code{Carcinogenesis} ($0.062$ vs.\ $0.030$, where \code{Cross2 $\to$ SSD++} halts at $\hat{K}=0$ and \code{Popper-Noisy} scores $0.000$), \code{IMDb Top} ($0.113$ vs.\ $0.112$, \code{Popper-Noisy} $0.000$), \code{Breast Cancer} ($0.211$ vs.\ $0.193$), \code{Tic-Tac-Toe} ($0.219$ vs.\ $0.134$), and \code{Mushroom} ($0.250$ vs.\ $0.240$). On the two remaining small-$N$ discrete relational datasets, \code{Cross2 $\to$ SSD++} excels on \code{Zendo2-10\%} ($0.182$, $\hat{K}=2.0$, while real Metagol fails $0/5$ under $10\%$ noise), and \code{Cross2 $\to$ DSSD} union leads on tiny 20-row \code{Trains} ($0.125$, where \code{SSD++} halts at $\hat{K}=0$ due to $N_{\text{train}}=16$ and Metagol solves $2/5$ folds by inventing \code{target\_1/1} but times out on $3/5$).
+
+\begin{table}[tb]
+\centering
+\caption{Head-to-head comparison against explicit two-stage \code{Propositionalization $\to$ DSSD} (Top-1 / Set Union), \code{Propositionalization $\to$ SSD++} (Set Union, $\hat{K}$), \code{Popper-Noisy}, and real \code{Metagol} across 8 real datasets (5-fold CV Test WRAcc Mean $\pm$ SD). \SQRT{} shows \SQRT{}-Hybrid on multi-table relational datasets and \SQRT{} on single-table datasets.}
+\label{tab:real_sd_ilp}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{llccccc}
+\toprule
+\textbf{Dataset} & \textbf{Stage-1 Prop (Dim)} & \textbf{Prop $\to$ DSSD} (Top1 / U) & \textbf{Prop $\to$ SSD++} (U, $\hat{K}$) & \textbf{Popper-Noisy} & \textbf{Metagol} & \textbf{\SQRT{} (Ours)} \\
+\midrule
+Trains ($20$) & Cross2 ($256$) & $0.025$ / $\mathbf{0.125}$ & $0.000$ ($\hat{K}=0.0$) & $0.025 \pm 0.094$ & $0.000$ (2/5) & $0.075 \pm 0.187$ \\
+Mutag-188 & Cross2 ($700$) & $0.168$ / $0.143$ & $0.168 \pm 0.017$ ($1.4$) & $0.164 \pm 0.014$ & --- & $\mathbf{0.174 \pm 0.025}$ \\
+Carcinog. & Cross2 ($419$) & $0.000$ / $0.030$ & $0.000 \pm 0.000$ ($0.0$) & $0.000 \pm 0.000$ & --- & $\mathbf{0.062 \pm 0.032}$ \\
+IMDb Top & Cross2 ($172$) & $0.112$ / $0.107$ & $0.093 \pm 0.027$ ($1.4$) & $0.000 \pm 0.000$ & --- & $\mathbf{0.113 \pm 0.028}$ \\
+Zendo2-10\% & Cross2 ($54$) & $0.150$ / $0.094$ & $\mathbf{0.182 \pm 0.028}$ ($2.0$) & $0.150 \pm 0.018$ & $0.000$ (0/5) & $0.085 \pm 0.046$ \\
+\midrule
+Breast Ca. & Direct ($120$) & $0.150$ / $0.176$ & $0.193 \pm 0.010$ ($2.2$) & $0.152 \pm 0.007$ & --- & $\mathbf{0.211 \pm 0.007}$ \\
+Tic-Tac-Toe & Direct ($27$) & $0.070$ / $0.134$ & $0.072 \pm 0.015$ ($2.0$) & $0.070 \pm 0.017$ & --- & $\mathbf{0.219 \pm 0.004}$ \\
+Mushroom & Direct ($116$) & $0.194$ / $0.227$ & $0.240 \pm 0.000$ ($4.8$) & $0.194 \pm 0.004$ & --- & $\mathbf{0.250 \pm 0.000}$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
 \subsection{Computational and Memory Scaling}
 
 Figures~\ref{fig:scaling1} and~\ref{fig:scaling2} summarize runtime, peak RAM (\code{tracemalloc}), and rule-budget scaling: (1)~as distractor attributes $C$ grow from $2$ to $24$, Wordification ($n=3$) explodes to $201{,}983$ features and $459.1$\,MB RAM while \SQRT{} stays at $110$ tokens and $12.2$\,MB ($38\times$ less RAM); (2)~as dataset size $N$ grows from $500$ to $10{,}000$, \SQRT{} scales strictly linearly as $O(N)$ ($5.1\text{s} \to 92.6\text{s}$ on CPU; $25.1$\,MB RAM vs.\ $106.4$\,MB for Wordification $n=2$); and (3)~on Planted $K^*=2$, \SQRT{}+MDL halts at $\hat{K}=2$ while baselines keep emitting spurious rules up to $K_{\max}=5$.
@@ -671,13 +758,13 @@ Figures~\ref{fig:scaling1} and~\ref{fig:scaling2} summarize runtime, peak RAM (\
 \section{Discussion, Limitations, and Conclusion}
 \label{sec:conclusion}
 
-Viewing relational Transformers through propositionalization and dyadic predicate invention bridges two communities that rarely speak the same language. Empirically, four lessons stand out: (1)~strict schema masking is essential not just for accuracy, but to prevent cross-row signal laundering during Prolog rule extraction; (2)~shift-invariant logit orthogonality prevents nuisance-invariance penalties from collapsing subgroup membership; (3)~augmenting existential pooling with gated conditional \code{AVG}/\code{COUNT} aggregates unlocks both synthetic aggregate benchmarks and real molecular/relational datasets such as \code{Carcinogenesis}, \code{Mutagenesis-188}, and \code{IMDb Top}; and (4)~differentiable EMM generalizes cleanly across model classes, outperforming Wordification on real Windsor Housing Correlation EMM.
+Viewing relational Transformers through propositionalization and dyadic predicate invention bridges two communities that rarely speak the same language. Empirically, five lessons stand out: (1)~strict schema masking is essential not just for accuracy, but to prevent cross-row signal laundering during Prolog rule extraction; (2)~shift-invariant logit orthogonality prevents nuisance-invariance penalties from collapsing subgroup membership; (3)~augmenting existential pooling with gated conditional \code{AVG}/\code{COUNT} aggregates unlocks both synthetic aggregate benchmarks and real molecular/relational datasets such as \code{Carcinogenesis}, \code{Mutagenesis-188}, and \code{IMDb Top}; (4)~differentiable EMM generalizes cleanly across model classes, outperforming Wordification on real Windsor Housing Correlation EMM; and (5)~comparing directly against exact ILP (real SWI-Prolog Metagol), classification-objective noisy ILP (Popper-Noisy), and explicit two-stage \code{Propositionalization $\to$ DSSD/SSD++} clarifies each paradigm's niche---exact ILP breaks immediately under label noise, classification ILP fails probabilistic risk cohorts below $50\%$ purity, two-stage DSSD/SSD++ is strictly gated by its Stage-1 propositionalizer's combinatorial blowup, and end-to-end \SQRT{} outperforms all four on 6 of 8 real benchmarks.
 
 \paragraph{Limitations and Future Work.}
-(1)~\emph{Small-$N$ variance:} on tiny ILP datasets ($N \le 200$), discrete propositionalization (Wordification, RELAGGS, RSD/TreeLiker) remains lower-variance than gradient-trained attention, and small-$N$ MDL stopping should score on the full training split as in SSD++. (2)~\emph{Aggregate Prolog rule rendering:} our current Skolem extractor outputs pure existential Prolog clauses; extending it to render learned conditional aggregate thresholds (e.g., \code{avg(A, (has\_tx(X, T), category(T, wire), amount(T, A)), Avg), Avg >= 75}) directly from the gated aggregate head is an immediate next step. (3)~\emph{Numeric thresholds and recursive programs:} learnable continuous interval thresholds and block-schema sparse attention for dense hub graphs remain open extensions, while general recursive program synthesis~\cite{cropper2021popper} lies outside bounded-depth subgroup discovery.
+(1)~\emph{Small-$N$ and heavy-noise variance:} on tiny or heavily noisy low-SNR relational datasets where Cross-Table Wordification ($n=2$) fits comfortably in memory (e.g., \code{Trains}, \code{Zendo2-10\%}, or $15\%\text{--}25\%$ noise at $N=1{,}500$), discrete \code{Cross2 $\to$ SSD++} remains lower-variance than a gradient-trained Transformer, and small-$N$ MDL stopping should score on the full training split as in SSD++. (2)~\emph{Aggregate Prolog rule rendering:} our current Skolem extractor outputs pure existential Prolog clauses; extending it to render learned conditional aggregate thresholds (e.g., \code{avg(A, (has\_tx(X, T), category(T, wire), amount(T, A)), Avg), Avg >= 75}) directly from the gated aggregate head is an immediate next step. (3)~\emph{Numeric thresholds and recursive programs:} learnable continuous interval thresholds and block-schema sparse attention for dense hub graphs remain open extensions, while general recursive program synthesis~\cite{cropper2021popper} lies outside bounded-depth subgroup discovery.
 
 \paragraph{Conclusion.}
-We presented \SQRT{}, uniting Wordification, PropStar, classic relational propositionalization (LINUS, WARMR/Aleph, RSD, TreeLiker, RELAGGS), Metagol-style dyadic predicate invention, complex aggregates, general EMM, and MDL stopping. By preserving entity co-reference through strict schema-masked self-attention, supporting both existential and conditional aggregate pooling, and extracting Prolog rules whose heads serve as invented predicates, \SQRT{} scales interpretable relational subgroup discovery beyond combinatorial propositionalization.
+We presented \SQRT{}, uniting Wordification, PropStar, classic relational propositionalization (LINUS, WARMR/Aleph, RSD, TreeLiker, RELAGGS), explicit subgroup-set discovery (DSSD, SSD++), Metagol-style dyadic predicate invention, complex aggregates, general EMM, and MDL stopping. By preserving entity co-reference through strict schema-masked self-attention, supporting both existential and conditional aggregate pooling, and extracting Prolog rules whose heads serve as invented predicates, \SQRT{} scales interpretable relational subgroup discovery beyond combinatorial propositionalization.
 
 \bibliographystyle{splncs04}
 \bibliography{references}

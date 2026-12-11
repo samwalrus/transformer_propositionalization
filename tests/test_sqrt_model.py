@@ -361,3 +361,34 @@ def test_cross_table_wordification_and_aggregates_and_corr_emm() -> None:
     )
     assert float(diff_c.item()) > 0.65
     assert float(loss_c.item()) < -0.10
+
+
+def test_explicit_prop_dssd_ssdpp_and_metagol_ilp() -> None:
+    """Verify explicit two-stage Prop->DSSD, Prop->SSD++, Noisy Popper-ILP, and real Metagol."""
+    from sqrt_sd.baselines.sd_and_ilp import (
+        run_metagol_ilp,
+        run_noisy_popper_ilp,
+        run_prop_then_dssd,
+        run_prop_then_ssdpp,
+    )
+
+    ds = generate_coreference_benchmark(depth=1, n_entities=120, n_distractor_attrs=2, seed=11)
+    tr = np.arange(80, dtype=np.int64)
+    te = np.arange(80, 120, dtype=np.int64)
+
+    dssd = run_prop_then_dssd(ds, tr, te, prop_method="word_cross_n2", num_subgroups=2)
+    assert dssd["prop_feature_dim"] > 0
+    assert dssd["top1_test_wracc"] > 0.10
+
+    ssd = run_prop_then_ssdpp(ds, tr, te, prop_method="word_cross_n2", k_max=3)
+    assert ssd["num_subgroups_found"] >= 1
+    assert ssd["top1_test_wracc"] > 0.10
+
+    pp = run_noisy_popper_ilp(ds, tr, te, max_hops=1)
+    assert pp["test_wracc"] > 0.10
+
+    mg = run_metagol_ilp(ds, tr, te, max_clauses=4, max_train_examples=40, timeout_sec=10, seed=11)
+    assert mg["status"] in ("ok", "unavailable")
+    if mg["status"] == "ok":
+        assert mg["test_wracc"] > 0.10
+        assert "target(" in mg["program"]
