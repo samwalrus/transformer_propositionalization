@@ -8,8 +8,9 @@
 #SBATCH --mem=8G
 #SBATCH --time=02:00:00
 #SBATCH --array=0-177%32
-#SBATCH -o logs/%x_out_%A_%a_%J.txt
-#SBATCH -e logs/%x_err_%A_%a_%J.txt
+#SBATCH -D /shared/scratch/SCWF00011/sn/transformer_propositionalization
+#SBATCH -o /shared/scratch/SCWF00011/sn/transformer_propositionalization/logs/%x_out_%A_%a_%J.txt
+#SBATCH -e /shared/scratch/SCWF00011/sn/transformer_propositionalization/logs/%x_err_%A_%a_%J.txt
 
 set -euo pipefail
 
