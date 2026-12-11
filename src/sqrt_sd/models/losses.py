@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import torch
 import torch.nn.functional as F
 
@@ -11,21 +13,125 @@ def wracc_loss(
     y: torch.Tensor,
     logits: torch.Tensor | None = None,
     bce_weight: float = 0.0,
+    sample_weights: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Negative differentiable Weighted Relative Accuracy averaged across K subgroup slots.
 
-    WRAcc(s_k) = mean_i [ s_k(x_i) * (y_i - mean(y)) ].
-    Optional mild BCE stabilization (`bce_weight > 0`) can assist early optimization
-    on very small datasets without overriding WRAcc when kept small.
+    Supports optional per-instance multiplicative covering weights `sample_weights`
+    (Lavrač et al., 2004 CN2-SD; van Leeuwen & Knobbe, 2012 DSSD):
+        WRAcc_w(s_k) = sum_i [ w_i * s_k(x_i) * (y_i - y_bar_w) ] / sum_i w_i
+    Wait: for positive-only multiplicative discounting (keeping negative penalty = 1.0),
+    pass `sample_weights` directly where positives are discounted by gamma^{c_i} and negatives = 1.0.
     """
     y_f = y.to(memberships.dtype)
-    y_centered = (y_f - y_f.mean()).unsqueeze(-1)  # (B, 1)
-    soft_wracc = (memberships * y_centered).mean(dim=0)  # (K,)
+    if sample_weights is None:
+        y_centered = (y_f - y_f.mean()).unsqueeze(-1)  # (B, 1)
+        soft_wracc = (memberships * y_centered).mean(dim=0)  # (K,)
+    else:
+        # Exact CN2-SD / Lavrač et al. (2004) weighted relative accuracy:
+        #   WRAcc_w(s) = sum_i [ w_i * s_i * (y_i - y_bar_w) ] / sum_i w_i
+        # Using the weighted mean y_bar_w keeps E_w[y - y_bar_w] == 0 so slots never collapse at init.
+        w = sample_weights.to(memberships.dtype)
+        w_sum = w.sum().clamp(min=1e-6)
+        y_bar_w = (w * y_f).sum() / w_sum
+        weighted_diff = (w * (y_f - y_bar_w)).unsqueeze(-1) / w_sum  # (B, 1)
+        soft_wracc = (memberships * weighted_diff).sum(dim=0)
     loss = -soft_wracc.mean()
     if bce_weight > 0.0 and logits is not None:
         y_exp = y_f.unsqueeze(-1).expand_as(logits)
-        loss = loss + bce_weight * F.binary_cross_entropy_with_logits(logits, y_exp)
+        if sample_weights is None:
+            loss = loss + bce_weight * F.binary_cross_entropy_with_logits(logits, y_exp)
+        else:
+            w = sample_weights.to(memberships.dtype)
+            w_sum = w.sum().clamp(min=1e-6)
+            bce_per = F.binary_cross_entropy_with_logits(logits, y_exp, reduction="none").mean(dim=-1)
+            loss = loss + bce_weight * (bce_per * w).sum() / w_sum
     return loss
+
+
+def set_wracc_loss(
+    memberships: torch.Tensor,
+    y: torch.Tensor,
+    overlap_gamma: float = 0.5,
+) -> torch.Tensor:
+    """Differentiable Diverse Subgroup Set Discovery (DSSD) joint set WRAcc loss.
+
+    Adapts van Leeuwen & Knobbe (2012) multiplicative weighting into a single smooth
+    joint objective over all K subgroup slots simultaneously, controlled by `overlap_gamma` in [0, 1]:
+
+      - overlap_gamma = 0.0 (Standard CN2 — zero overlap reward):
+            Phi_0(S_i) = 1 - prod_k (1 - s_{i,k})   [probabilistic union]
+      - 0 < overlap_gamma < 1 (DSSD / CN2-SD — multiplicative discounting):
+            Phi_gamma(S_i) = (1 - gamma^{sum_k s_{i,k}}) / (1 - gamma)
+            First coverage earns +1, second +gamma, third +gamma^2, ...
+      - overlap_gamma = 1.0 (Independent top-K — full overlap allowed):
+            Phi_1(S_i) = sum_k s_{i,k}
+
+    Positive excess (y_i - y_bar)_+ is discounted by Phi_gamma(S_i), while every subgroup
+    pays its full individual false-positive cost sum_k s_{i,k} * (y_bar - y_i)_+.
+    For K = 1, reduces identically to standard WRAcc for all overlap_gamma in [0, 1].
+    """
+    if not (0.0 <= overlap_gamma <= 1.0):
+        raise ValueError(f"overlap_gamma must be in [0, 1], got {overlap_gamma}")
+
+    y_f = y.to(memberships.dtype)
+    diff = y_f - y_f.mean()  # (B,)
+    pos_excess = torch.clamp(diff, min=0.0)
+    neg_deficit = torch.clamp(-diff, min=0.0)
+
+    count = memberships.sum(dim=-1)  # (B,)
+    if memberships.shape[1] == 1 or overlap_gamma >= 1.0 - 1e-6:
+        pos_credit = count
+    elif overlap_gamma <= 1e-6:
+        # Smooth union: 1 - prod_k (1 - s_{i,k})
+        pos_credit = 1.0 - torch.prod(1.0 - memberships, dim=-1)
+    else:
+        pos_credit = (1.0 - torch.exp(count * math.log(overlap_gamma))) / (1.0 - overlap_gamma)
+
+    set_wracc = (pos_credit * pos_excess - count * neg_deficit).mean()
+    # Normalize by K so learning rate and regularizer scales stay comparable across K
+    return -set_wracc / float(memberships.shape[1])
+
+
+def description_diversity_loss(
+    rollout_attn: torch.Tensor,
+    token_ids: torch.Tensor,
+    attention_mask: torch.Tensor,
+    vocab_size: int,
+    memberships: torch.Tensor | None = None,
+    eps: float = 1e-6,
+) -> torch.Tensor:
+    """Description-based diversity penalty (van Leeuwen & Knobbe, 2012) over atomic witem profiles.
+
+    Aggregates each slot's differentiable attention profile over the witem vocabulary
+    (weighted by subgroup membership when provided) and penalizes pairwise squared cosine
+    similarity so distinct slots characterize the target via different relational concepts.
+    """
+    bsz, k_slots, seq_len = rollout_attn.shape
+    if k_slots <= 1:
+        return rollout_attn.new_zeros(())
+
+    weights = rollout_attn * attention_mask[:, None, :].to(rollout_attn.dtype)
+    if memberships is not None:
+        # Weight each instance by its soft membership so descriptions reflect activating instances
+        w_inst = memberships.detach().clamp(min=0.05)  # (B, K)
+        weights = weights * w_inst[:, :, None]
+
+    # Scatter token attributions into vocabulary profiles: (K, V)
+    profiles = rollout_attn.new_zeros((k_slots, vocab_size))
+    flat_tok = token_ids.reshape(-1)  # (B * M,)
+    for k in range(k_slots):
+        flat_w = weights[:, k, :].reshape(-1)
+        profiles[k].scatter_add_(0, flat_tok, flat_w)
+
+    # Exclude <PAD> column 0
+    profiles = profiles[:, 1:]
+    norms = torch.norm(profiles, p=2, dim=-1, keepdim=True).clamp(min=eps)
+    normed = profiles / norms  # (K, V-1)
+    gram = torch.matmul(normed, normed.t())  # (K, K)
+    eye = torch.eye(k_slots, device=rollout_attn.device, dtype=rollout_attn.dtype)
+    off_diag = gram * (1.0 - eye)
+    return (off_diag * off_diag).sum() / (k_slots * (k_slots - 1))
 
 
 def nuisance_conditioned_loss(

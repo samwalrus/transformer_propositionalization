@@ -6,12 +6,24 @@ import numpy as np
 import pytest
 import torch
 
+from sqrt_sd.data.synthetic import generate_coreference_benchmark, generate_multisubtype_benchmark
+from sqrt_sd.data.witemizer import (
+    EDGE_FK_PARENT_TO_CHILD,
+    serialize_relational_dataset,
+)
 from sqrt_sd.models.losses import (
     cost_sparsity_loss,
+    description_diversity_loss,
     nuisance_conditioned_loss,
     perturbation_emm_loss,
+    set_wracc_loss,
     slot_diversity_loss,
     wracc_loss,
+)
+from sqrt_sd.models.rule_extraction import (
+    RelationalClause,
+    evaluate_relational_clause,
+    extract_subgroup_rules,
 )
 from sqrt_sd.models.sparse_attn import entmax15, masked_sparse_normalize, sparsemax
 from sqrt_sd.models.sqrt import SQRTConfig, SQRTModel
@@ -139,3 +151,80 @@ def test_other_losses_finite_and_differentiable() -> None:
     total.backward()
     assert torch.isfinite(total)
     assert logits.grad is not None and torch.all(torch.isfinite(logits.grad))
+
+
+def test_set_wracc_loss_gamma_regimes() -> None:
+    """Verify DSSD set_wracc_loss matches CN2 (gamma=0), DSSD (gamma=0.5), and independent (gamma=1)."""
+    y = torch.tensor([1.0, 1.0, 0.0, 0.0])  # mean = 0.5 -> +0.5 on pos, -0.5 on neg
+
+    # Case A: Two disjoint slots covering pos 0 and pos 1 respectively
+    s_disjoint = torch.tensor([[1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [0.0, 0.0]])
+    # Case B: Two identical overlapping slots both covering pos 0 only
+    s_overlap = torch.tensor([[1.0, 1.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]])
+
+    # At gamma=0 (CN2, 0 overlap reward): disjoint strictly beats overlap (2x reward!)
+    l_dis_0 = set_wracc_loss(s_disjoint, y, overlap_gamma=0.0).item()
+    l_ovl_0 = set_wracc_loss(s_overlap, y, overlap_gamma=0.0).item()
+    assert l_dis_0 == pytest.approx(2.0 * l_ovl_0, rel=1e-5)
+
+    # At gamma=0.5 (DSSD): overlap earns 1 + 0.5 = 1.5 vs disjoint 2.0
+    l_dis_half = set_wracc_loss(s_disjoint, y, overlap_gamma=0.5).item()
+    l_ovl_half = set_wracc_loss(s_overlap, y, overlap_gamma=0.5).item()
+    assert l_ovl_half == pytest.approx(0.75 * l_dis_half, rel=1e-5)
+
+    # At gamma=1.0 (no overlap discount): disjoint and overlap score identically
+    l_dis_1 = set_wracc_loss(s_disjoint, y, overlap_gamma=1.0).item()
+    l_ovl_1 = set_wracc_loss(s_overlap, y, overlap_gamma=1.0).item()
+    assert l_dis_1 == pytest.approx(l_ovl_1, rel=1e-5)
+
+    # For K=1, set_wracc_loss equals standard wracc_loss for every gamma
+    s_single = torch.tensor([[1.0], [0.0], [0.0], [0.0]])
+    w_ref = wracc_loss(s_single, y).item()
+    for g in (0.0, 0.3, 0.5, 1.0):
+        assert set_wracc_loss(s_single, y, overlap_gamma=g).item() == pytest.approx(w_ref, rel=1e-5)
+
+
+def test_description_diversity_loss_behavior() -> None:
+    tok = torch.tensor([[1, 2, 3, 4], [1, 2, 3, 4]])
+    mask = torch.ones_like(tok, dtype=torch.bool)
+    # Identical attention across 2 slots -> cosine^2 == 1.0
+    r_same = torch.tensor([[[0.5, 0.5, 0.0, 0.0], [0.5, 0.5, 0.0, 0.0]]] * 2)
+    # Disjoint attention across 2 slots -> cosine^2 == 0.0
+    r_diff = torch.tensor([[[0.5, 0.5, 0.0, 0.0], [0.0, 0.0, 0.5, 0.5]]] * 2)
+    assert description_diversity_loss(r_same, tok, mask, vocab_size=5).item() == pytest.approx(1.0, abs=1e-4)
+    assert description_diversity_loss(r_diff, tok, mask, vocab_size=5).item() == pytest.approx(0.0, abs=1e-4)
+
+
+def test_variable_bound_clause_evaluation_on_2hop_chain() -> None:
+    """Hard evaluator must separate 2-hop positives from unlinked hard negatives with 100% accuracy."""
+    ds = generate_coreference_benchmark(depth=2, n_entities=120, seed=19)
+    ser = serialize_relational_dataset(ds, max_hops=3)
+
+    clause = RelationalClause(
+        variables=["r1", "w1"],
+        var_tables={"r1": "relatives", "w1": "workplaces"},
+        atom_literals=[
+            ("r1", "relatives", "role", "mother", "relatives__role__mother"),
+            ("w1", "workplaces", "org_type", "hospital", "workplaces__org_type__hospital"),
+        ],
+        fk_links=[("r1", "w1", EDGE_FK_PARENT_TO_CHILD)],
+    )
+    assert "fk(r1, w1)" in clause.format_clause()
+    matched = evaluate_relational_clause(
+        clause, ser.vocab, ser.token_ids, ser.entity_ids, ser.edge_matrix, ser.attention_mask
+    )
+    np.testing.assert_array_equal(matched, ser.subgroup_mask)
+
+
+def test_multisubtype_zero_unigram_leakage() -> None:
+    ds = generate_multisubtype_benchmark(n_entities=200, seed=7)
+    ser = serialize_relational_dataset(ds, max_hops=2)
+    X = ser.to_unigram_count_matrix().toarray()
+    vocab_no_pad = ser.vocab[1:]
+    for w in (
+        "relatives__role__mother",
+        "relatives__occupation__doctor",
+        "relatives__role__uncle",
+        "relatives__occupation__pilot",
+    ):
+        assert np.all(X[:, vocab_no_pad.index(w)] == 1.0)

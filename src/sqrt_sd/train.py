@@ -22,12 +22,19 @@ from sqrt_sd.metrics.subgroup import (
 from sqrt_sd.models.losses import (
     attention_entropy_loss,
     cost_sparsity_loss,
+    description_diversity_loss,
     nuisance_conditioned_loss,
     perturbation_emm_loss,
+    set_wracc_loss,
     slot_diversity_loss,
     wracc_loss,
 )
-from sqrt_sd.models.rule_extraction import ExtractedRule, extract_subgroup_rules
+from sqrt_sd.models.rule_extraction import (
+    ExtractedRule,
+    evaluate_relational_clause,
+    extract_subgroup_rules,
+    prune_relational_clause,
+)
 from sqrt_sd.models.sqrt import SQRTConfig, SQRTModel
 
 
@@ -35,16 +42,18 @@ from sqrt_sd.models.sqrt import SQRTConfig, SQRTModel
 class TrainConfig:
     """Optimization and regularization settings for SQRT."""
 
-    objective: str = "wracc"  # "wracc" | "nuisance" | "emm"
+    objective: str = "wracc"  # "wracc" | "set_wracc" | "nuisance" | "emm"
     epochs: int = 80
     batch_size: int = 64
     lr: float = 3e-3
     weight_decay: float = 1e-4
     bce_weight: float = 0.05
+    overlap_gamma: float = 0.5   # DSSD multiplicative overlap parameter in [0, 1] (0=CN2, 0.5=DSSD, 1=independent)
+    desc_div_weight: float = 0.0  # Description-based diversity penalty over witem profiles
     orth_weight: float = 0.25
     cost_weight: float = 0.0
     entropy_weight: float = 0.01
-    div_weight: float = 0.1
+    div_weight: float = 0.0      # Legacy slot cosine overlap (superseded by set_wracc overlap_gamma)
     seed: int = 42
     device: str = "cpu"
     patience: int = 25
@@ -158,8 +167,14 @@ def _eval_split_score(
     y: np.ndarray,
     y_resid: Optional[np.ndarray] = None,
     treatment: Optional[np.ndarray] = None,
+    overlap_gamma: float = 0.5,
 ) -> float:
-    """Scalar validation selection criterion aligned with the active objective (best slot)."""
+    """Scalar validation selection criterion aligned with the active objective."""
+    if objective == "set_wracc":
+        s_t = torch.as_tensor(memberships, dtype=torch.float32)
+        y_t = torch.as_tensor(y, dtype=torch.float32)
+        return float(-set_wracc_loss(s_t, y_t, overlap_gamma=overlap_gamma).item())
+
     k_slots = memberships.shape[1]
     scores: List[float] = []
     for k in range(k_slots):
@@ -190,6 +205,9 @@ def train_and_evaluate_sqrt(
     val_idx: np.ndarray,
     test_idx: np.ndarray,
     true_witems: Optional[Sequence[str]] = None,
+    sample_weights: Optional[np.ndarray] = None,
+    prev_vocab_profiles: Optional[np.ndarray] = None,
+    prune_rules: bool = True,
 ) -> Dict[str, object]:
     """Train SQRT end-to-end on train_idx, select best epoch on val_idx, and evaluate on test_idx."""
     torch.manual_seed(train_cfg.seed)
@@ -228,6 +246,13 @@ def train_and_evaluate_sqrt(
     tr_tensors = _slice_to_tensors(dataset, train_idx, device)
     if y_resid_tr is not None:
         tr_tensors["y_resid"] = torch.as_tensor(y_resid_tr, dtype=torch.float32, device=device)
+    if sample_weights is not None:
+        tr_tensors["sample_weights"] = torch.as_tensor(
+            sample_weights[train_idx], dtype=torch.float32, device=device
+        )
+    prev_prof_t: Optional[torch.Tensor] = None
+    if prev_vocab_profiles is not None and len(prev_vocab_profiles) > 0:
+        prev_prof_t = torch.as_tensor(prev_vocab_profiles, dtype=torch.float32, device=device)
 
     n_train = len(train_idx)
     rng = np.random.default_rng(train_cfg.seed)
@@ -236,7 +261,10 @@ def train_and_evaluate_sqrt(
     best_state = copy.deepcopy(model.state_dict())
     stale_epochs = 0
 
-    need_rollout_train = train_cfg.cost_weight > 0.0
+    need_rollout_train = (
+        (train_cfg.cost_weight > 0.0)
+        or (train_cfg.desc_div_weight > 0.0 and (model_cfg.num_subgroups > 1 or prev_prof_t is not None))
+    )
 
     for epoch in range(train_cfg.epochs):
         model.train()
@@ -265,6 +293,15 @@ def train_and_evaluate_sqrt(
                     tr_tensors["y"][b_t],
                     logits=out.logits,
                     bce_weight=train_cfg.bce_weight,
+                    sample_weights=tr_tensors.get("sample_weights", None)[b_t]
+                    if "sample_weights" in tr_tensors
+                    else None,
+                )
+            elif train_cfg.objective == "set_wracc":
+                main_loss = set_wracc_loss(
+                    out.memberships,
+                    tr_tensors["y"][b_t],
+                    overlap_gamma=train_cfg.overlap_gamma,
                 )
             elif train_cfg.objective == "nuisance":
                 main_loss, _, _ = nuisance_conditioned_loss(
@@ -293,6 +330,26 @@ def train_and_evaluate_sqrt(
                 reg_loss = reg_loss + train_cfg.entropy_weight * attention_entropy_loss(out.cross_attn)
             if train_cfg.div_weight > 0.0 and model_cfg.num_subgroups > 1:
                 reg_loss = reg_loss + train_cfg.div_weight * slot_diversity_loss(out.memberships)
+            if train_cfg.desc_div_weight > 0.0 and model_cfg.num_subgroups > 1:
+                reg_loss = reg_loss + train_cfg.desc_div_weight * description_diversity_loss(
+                    out.rollout_attn,
+                    tr_tensors["token_ids"][b_t, :b_len],
+                    tr_tensors["attention_mask"][b_t, :b_len],
+                    vocab_size=model_cfg.vocab_size,
+                    memberships=out.memberships,
+                )
+            if train_cfg.desc_div_weight > 0.0 and prev_prof_t is not None:
+                # Penalize cosine^2 similarity between current slot's witem profile and previously discovered rules
+                w_cur = out.rollout_attn[:, 0, :] * tr_tensors["attention_mask"][b_t, :b_len].to(
+                    out.rollout_attn.dtype
+                )
+                w_cur = w_cur * out.memberships[:, 0].detach().clamp(min=0.05)[:, None]
+                prof = out.rollout_attn.new_zeros((model_cfg.vocab_size,))
+                prof.scatter_add_(0, tr_tensors["token_ids"][b_t, :b_len].reshape(-1), w_cur.reshape(-1))
+                prof = prof[1:]
+                prof_norm = prof / prof.norm(p=2).clamp(min=1e-6)
+                cos_prev = torch.matmul(prev_prof_t, prof_norm)
+                reg_loss = reg_loss + train_cfg.desc_div_weight * (cos_prev * cos_prev).mean()
 
             loss = main_loss + reg_loss
             optimizer.zero_grad()
@@ -309,13 +366,23 @@ def train_and_evaluate_sqrt(
             device=device,
             compute_rollout=need_rollout_train,
         )
-        val_score = _eval_split_score(
-            train_cfg.objective,
-            val_preds["memberships"],
-            dataset.y[val_idx],
-            y_resid=y_resid_va,
-            treatment=dataset.treatment[val_idx] if dataset.treatment is not None else None,
-        )
+        if sample_weights is not None and train_cfg.objective == "wracc":
+            sw_va = sample_weights[val_idx].astype(np.float64)
+            y_va = dataset.y[val_idx].astype(np.float64)
+            sw_sum = max(float(sw_va.sum()), 1e-8)
+            y_bar_w = float(np.sum(sw_va * y_va) / sw_sum)
+            val_score = float(
+                np.max(np.sum(val_preds["memberships"] * (sw_va * (y_va - y_bar_w))[:, None], axis=0) / sw_sum)
+            )
+        else:
+            val_score = _eval_split_score(
+                train_cfg.objective,
+                val_preds["memberships"],
+                dataset.y[val_idx],
+                y_resid=y_resid_va,
+                treatment=dataset.treatment[val_idx] if dataset.treatment is not None else None,
+                overlap_gamma=train_cfg.overlap_gamma,
+            )
         # Apply cost penalty to validation selection as well when soft language bias is active
         if train_cfg.cost_weight > 0.0:
             max_l = int(val_preds["max_len"])
@@ -337,9 +404,10 @@ def train_and_evaluate_sqrt(
 
     # Pick best subgroup slot on validation set for reporting single-slot metrics
     val_preds_best = predict_sqrt(model, dataset, val_idx, batch_size=32, device=device, compute_rollout=False)
+    slot_eval_obj = "wracc" if train_cfg.objective == "set_wracc" else train_cfg.objective
     slot_scores = [
         _eval_split_score(
-            train_cfg.objective,
+            slot_eval_obj,
             val_preds_best["memberships"][:, [k]],
             dataset.y[val_idx],
             y_resid=y_resid_va,
@@ -354,25 +422,107 @@ def train_and_evaluate_sqrt(
     y_test = dataset.y[test_idx]
 
     max_l_te = int(test_preds["max_len"])
+    tok_te = dataset.token_ids[test_idx, :max_l_te]
+    ent_te = dataset.entity_ids[test_idx, :max_l_te]
+    msk_te = dataset.attention_mask[test_idx, :max_l_te]
+    edg_te = dataset.edge_matrix[test_idx, :max_l_te, :max_l_te]
+
+    # Extract rules using training-set rollouts & prune strictly on training data (zero test leakage!)
+    tr_preds_final = predict_sqrt(model, dataset, train_idx, batch_size=32, device=device, compute_rollout=True)
+    max_l_tr = int(tr_preds_final["max_len"])
+    tok_tr = dataset.token_ids[train_idx, :max_l_tr]
+    ent_tr = dataset.entity_ids[train_idx, :max_l_tr]
+    msk_tr = dataset.attention_mask[train_idx, :max_l_tr]
+    edg_tr = dataset.edge_matrix[train_idx, :max_l_tr, :max_l_tr]
+
     rules: List[ExtractedRule] = extract_subgroup_rules(
         vocab=dataset.vocab,
-        token_ids=dataset.token_ids[test_idx, :max_l_te],
-        attention_mask=dataset.attention_mask[test_idx, :max_l_te],
-        memberships=test_preds["memberships"],
-        rollout_attn=test_preds["rollout_attn"],
+        token_ids=tok_tr,
+        attention_mask=msk_tr,
+        memberships=tr_preds_final["memberships"],
+        rollout_attn=tr_preds_final["rollout_attn"],
+        edge_matrix=edg_tr,
     )
+
+    if prune_rules and train_cfg.objective in ("wracc", "set_wracc", "nuisance"):
+        y_prune = y_resid_tr if (train_cfg.objective == "nuisance" and y_resid_tr is not None) else dataset.y[train_idx]
+        sw_prune = sample_weights[train_idx] if sample_weights is not None else None
+        for r_obj in rules:
+            if r_obj.clause is not None and len(r_obj.clause.atom_literals) > 1:
+                pruned = prune_relational_clause(
+                    r_obj.clause,
+                    vocab=dataset.vocab,
+                    token_ids=tok_tr,
+                    entity_ids=ent_tr,
+                    edge_matrix=edg_tr,
+                    attention_mask=msk_tr,
+                    y=y_prune,
+                    sample_weights=sw_prune,
+                )
+                r_obj.clause = pruned
+                r_obj.clause_string = pruned.format_clause()
+                r_obj.witems = [lit[4] for lit in pruned.atom_literals]
+                r_obj.rule_string = " AND ".join(r_obj.witems) if r_obj.witems else "<EMPTY>"
+
     best_rule = rules[best_slot]
+
+    # Evaluate every extracted variable-bound relational clause as a hard logical query on test data
+    all_subgroups: List[Dict[str, object]] = []
+    soft_masks = test_preds["memberships"] >= 0.5  # (N_te, K)
+    for r_obj in rules:
+        k = r_obj.slot_index
+        sm = soft_masks[:, k]
+        hard_mask = (
+            evaluate_relational_clause(r_obj.clause, dataset.vocab, tok_te, ent_te, edg_te, msk_te)
+            if r_obj.clause is not None
+            else np.zeros(len(test_idx), dtype=bool)
+        )
+        all_subgroups.append(
+            {
+                "slot": k,
+                "soft_coverage": float(sm.mean()),
+                "soft_count": int(sm.sum()),
+                "soft_pos_count": int(y_test[sm].sum()) if train_cfg.objective != "emm" else 0,
+                "soft_wracc": wracc(y_test, sm.astype(np.float64)),
+                "hard_coverage": float(hard_mask.mean()),
+                "hard_count": int(hard_mask.sum()),
+                "hard_pos_count": int(y_test[hard_mask].sum()) if train_cfg.objective != "emm" else 0,
+                "hard_wracc": wracc(y_test, hard_mask.astype(np.float64)),
+                "soft_hard_fidelity": float(np.mean(sm == hard_mask)),
+                "clause": r_obj.clause_string,
+                "witems": r_obj.witems,
+            }
+        )
+
+    best_sg = all_subgroups[best_slot]
+
+    # Set-level overlap & union metrics across all K slots
+    union_mask = np.any(soft_masks, axis=1)
+    k_slots = model_cfg.num_subgroups
+    pair_jacc: List[float] = []
+    for k1 in range(k_slots):
+        for k2 in range(k1 + 1, k_slots):
+            pair_jacc.append(jaccard_index(soft_masks[:, k1], soft_masks[:, k2]))
 
     metrics: Dict[str, object] = {
         "num_params": int(sum(p.numel() for p in model.parameters())),
+        "num_subgroups": k_slots,
         "best_slot": best_slot,
         "test_coverage": float(s_test_bin.mean()),
         "test_wracc": wracc(y_test, s_test_bin.astype(np.float64)),
         "test_soft_wracc": wracc(y_test, s_test.astype(np.float64)),
+        "test_hard_rule_wracc": best_sg["hard_wracc"],
+        "test_hard_rule_coverage": best_sg["hard_coverage"],
+        "test_soft_hard_fidelity": best_sg["soft_hard_fidelity"],
+        "set_union_coverage": float(union_mask.mean()),
+        "set_union_wracc": wracc(y_test, union_mask.astype(np.float64)),
+        "set_mean_pairwise_jaccard": float(np.mean(pair_jacc)) if pair_jacc else 0.0,
         "extracted_rule": best_rule.rule_string,
+        "extracted_clause": best_rule.clause_string,
         "extracted_witems": best_rule.witems,
         "extracted_rule_len": len(best_rule.witems),
         "extracted_witem_scores": best_rule.witem_scores,
+        "all_subgroups": all_subgroups,
         "mean_rollout_cost": float(
             (test_preds["rollout_attn"][:, best_slot, :] * dataset.token_costs[test_idx, :max_l_te])
             .sum(axis=-1)
@@ -424,3 +574,166 @@ def train_and_evaluate_sqrt(
         metrics["rule_f1"] = rf1["f1"]
 
     return {"model": model, "metrics": metrics, "rules": rules}
+
+
+def train_dssd_subgroup_set(
+    dataset: SerializedDataset,
+    base_model_cfg: SQRTConfig,
+    base_train_cfg: TrainConfig,
+    train_idx: np.ndarray,
+    val_idx: np.ndarray,
+    test_idx: np.ndarray,
+    num_subgroups: int = 3,
+    overlap_gamma: float = 0.5,
+    desc_div_weight: float = 0.05,
+    prune_rules: bool = True,
+    cover_by: str = "hard_rule",  # "hard_rule" | "soft"
+) -> Dict[str, object]:
+    """Diverse Subgroup Set Discovery (DSSD / CN2-SD multiplicative covering) with SQRT.
+
+    Discovers a set of `num_subgroups` relational subgroups with overlap controlled by
+    `overlap_gamma` in [0, 1] (van Leeuwen & Knobbe, 2012; Lavrač et al., 2004):
+      - Round k trains a single-slot SQRT model using multiplicative instance weights
+            w_i^{(k)} = overlap_gamma^{c_i}
+        on positive examples (keeping negative examples at weight 1.0) plus optional
+        description diversity against previously discovered rules' witem profiles.
+      - When `cover_by == "hard_rule"` (default), covering weights are updated using the
+        extracted symbolic clause's exact hard coverage so that if a neural slot initially
+        models a disjunction (A OR B), Round 1 extracts conjunctive Rule A and Round 2
+        naturally discovers the remaining conjunctive Rule B!
+      - overlap_gamma = 0.0: Standard CN2 (covered positives get weight 0 -> zero overlap).
+      - 0 < overlap_gamma < 1: DSSD / CN2-SD (multiplicative discounting -> controlled overlap).
+      - overlap_gamma = 1.0: Independent (no overlap discounting).
+    """
+    n_total = len(dataset.y)
+    weights = np.ones(n_total, dtype=np.float32)
+    prev_profiles: List[np.ndarray] = []
+
+    models: List[SQRTModel] = []
+    subgroups: List[Dict[str, object]] = []
+    soft_test_masks: List[np.ndarray] = []
+    hard_test_masks: List[np.ndarray] = []
+
+    y_te = dataset.y[test_idx]
+    all_idx = np.arange(n_total, dtype=np.int64)
+    max_l_te = max(1, int(dataset.lengths[test_idx].max()))
+    tok_te = dataset.token_ids[test_idx, :max_l_te]
+    ent_te = dataset.entity_ids[test_idx, :max_l_te]
+    msk_te = dataset.attention_mask[test_idx, :max_l_te]
+    edg_te = dataset.edge_matrix[test_idx, :max_l_te, :max_l_te]
+
+    for k in range(num_subgroups):
+        m_cfg = copy.deepcopy(base_model_cfg)
+        m_cfg.num_subgroups = 1
+        t_cfg = copy.deepcopy(base_train_cfg)
+        t_cfg.objective = "wracc"
+        t_cfg.seed = base_train_cfg.seed + 101 * k
+        t_cfg.desc_div_weight = desc_div_weight if k > 0 else 0.0
+
+        prev_arr = np.stack(prev_profiles, axis=0) if prev_profiles else None
+        res = train_and_evaluate_sqrt(
+            dataset=dataset,
+            model_cfg=m_cfg,
+            train_cfg=t_cfg,
+            train_idx=train_idx,
+            val_idx=val_idx,
+            test_idx=test_idx,
+            sample_weights=weights,
+            prev_vocab_profiles=prev_arr,
+            prune_rules=prune_rules,
+        )
+        model_k: SQRTModel = res["model"]
+        models.append(model_k)
+
+        # Compute full-dataset memberships & training rollout profile for multiplicative weight update
+        full_preds = predict_sqrt(model_k, dataset, all_idx, batch_size=64, device=select_device(t_cfg.device))
+        s_all = full_preds["memberships"][:, 0]
+        s_te = s_all[test_idx]
+        sm_te = s_te >= 0.5
+        soft_test_masks.append(sm_te)
+
+        rule_k: ExtractedRule = res["rules"][0]
+        hm_te = (
+            evaluate_relational_clause(rule_k.clause, dataset.vocab, tok_te, ent_te, edg_te, msk_te)
+            if rule_k.clause is not None
+            else np.zeros(len(test_idx), dtype=bool)
+        )
+        hard_test_masks.append(hm_te)
+
+        sg_info = dict(res["metrics"]["all_subgroups"][0])
+        sg_info["slot"] = k
+        sg_info["test_memberships"] = sm_te.astype(int).tolist()
+        subgroups.append(sg_info)
+
+        # Record normalized training witem profile for description diversity in subsequent rounds
+        tr_max_l = int(full_preds["max_len"])
+        prof = np.zeros(len(dataset.vocab), dtype=np.float64)
+        for i in train_idx:
+            valid = dataset.attention_mask[i, :tr_max_l]
+            toks = dataset.token_ids[i, :tr_max_l][valid]
+            w_r = full_preds["rollout_attn"][i, 0, :tr_max_l][valid] * max(float(s_all[i]), 0.05)
+            np.add.at(prof, toks, w_r)
+        prof_no_pad = prof[1:]
+        norm = float(np.linalg.norm(prof_no_pad))
+        if norm > 1e-8:
+            prev_profiles.append((prof_no_pad / norm).astype(np.float32))
+
+        # Multiplicative weight update on positive examples: w_i <- w_i * overlap_gamma^{cover_i}
+        if cover_by == "hard_rule" and rule_k.clause is not None and len(rule_k.clause.atom_literals) > 0:
+            max_l_all = int(full_preds["max_len"])
+            hm_all = evaluate_relational_clause(
+                rule_k.clause,
+                dataset.vocab,
+                dataset.token_ids[:, :max_l_all],
+                dataset.entity_ids[:, :max_l_all],
+                dataset.edge_matrix[:, :max_l_all, :max_l_all],
+                dataset.attention_mask[:, :max_l_all],
+            ).astype(np.float32)
+            # Fall back to soft membership only if the hard rule covers nothing or everything
+            cov_frac = float(hm_all.mean())
+            cover_signal = hm_all if (0.01 < cov_frac < 0.99) else s_all
+        else:
+            cover_signal = s_all
+
+        # Multiplicative weight update on positive examples only (Lavrač et al. 2004 CN2-SD):
+        # Negative examples keep weight 1.0 so later subgroups still avoid false positives.
+        is_pos_all = dataset.y > 0.5
+        if overlap_gamma <= 1e-6:
+            covered_pos = is_pos_all & (cover_signal >= 0.5)
+            weights = np.where(covered_pos, 0.0, weights).astype(np.float32)
+        elif overlap_gamma < 1.0 - 1e-6:
+            disc = np.where(is_pos_all, np.power(overlap_gamma, cover_signal), 1.0)
+            weights = (weights * disc).astype(np.float32)
+
+    soft_mat = np.stack(soft_test_masks, axis=1)  # (N_te, K)
+    hard_mat = np.stack(hard_test_masks, axis=1)
+    union_soft = np.any(soft_mat, axis=1)
+    union_hard = np.any(hard_mat, axis=1)
+
+    pair_jacc: List[float] = []
+    pair_hard_jacc: List[float] = []
+    for k1 in range(num_subgroups):
+        for k2 in range(k1 + 1, num_subgroups):
+            pair_jacc.append(jaccard_index(soft_mat[:, k1], soft_mat[:, k2]))
+            pair_hard_jacc.append(jaccard_index(hard_mat[:, k1], hard_mat[:, k2]))
+
+    return {
+        "models": models,
+        "subgroups": subgroups,
+        "soft_masks": soft_mat,
+        "hard_masks": hard_mat,
+        "metrics": {
+            "num_subgroups": num_subgroups,
+            "overlap_gamma": overlap_gamma,
+            "cover_by": cover_by,
+            "set_union_coverage": float(union_soft.mean()),
+            "set_union_wracc": wracc(y_te, union_soft.astype(np.float64)),
+            "set_hard_union_coverage": float(union_hard.mean()),
+            "set_hard_union_wracc": wracc(y_te, union_hard.astype(np.float64)),
+            "set_mean_pairwise_jaccard": float(np.mean(pair_jacc)) if pair_jacc else 0.0,
+            "set_mean_hard_pairwise_jaccard": float(np.mean(pair_hard_jacc)) if pair_hard_jacc else 0.0,
+            "all_subgroups": [
+                {k: v for k, v in sg.items() if k != "test_memberships"} for sg in subgroups
+            ],
+        },
+    }
