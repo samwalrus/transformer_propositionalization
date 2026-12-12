@@ -41,6 +41,9 @@ slurm-*.err
 third_party/Popper/
 third_party/RuleList/
 third_party/python-rdm/
+third_party/syflow/
+third_party/neural-logic-machines/
+third_party/hedwig/
 
 # LaTeX build artifacts
 paper/*.aux
@@ -49,6 +52,8 @@ paper/*.blg
 paper/*.log
 paper/*.out
 paper/*.toc
+paper/*.lof
+paper/*.lot
 paper/*.fls
 paper/*.fdb_latexmk
 paper/*.synctex.gz

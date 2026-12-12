@@ -457,3 +457,108 @@ def test_coref_3way_inclusion_exclusion_and_var_cardinality_aggregates() -> None
     )
     assert rgcn["backend"] == "official_pyg_rgcn"
     assert np.isfinite(rgcn["test_wracc"])
+
+
+def test_relsq_gnn_and_boosted_covering_smoke() -> None:
+    """Verify RelSQ-GNN single-slot, causal occlusion extraction, and boosted MDL covering."""
+    from sqrt_sd.models.relsq_gnn import (
+        train_relsq_gnn_boosted_list,
+        train_relsq_gnn_single_slot,
+    )
+
+    ds = generate_coreference_benchmark(depth=1, n_entities=120, seed=11)
+    ser = serialize_relational_dataset(ds, max_hops=2)
+    tr = np.arange(72, dtype=np.int64)
+    va = np.arange(72, 96, dtype=np.int64)
+    te = np.arange(96, 120, dtype=np.int64)
+
+    res = train_relsq_gnn_single_slot(
+        ds,
+        ser,
+        tr,
+        va,
+        te,
+        d_model=24,
+        n_layers=2,
+        pooling_agg="existential",
+        epochs=12,
+        batch_size=32,
+        lr=4e-3,
+        seed=11,
+    )
+    assert res["num_params"] > 0
+    assert np.isfinite(res["hard_test_wracc"])
+    assert "subgroup_1(X) :- " in res["prolog"]
+
+    boost = train_relsq_gnn_boosted_list(
+        ds,
+        ser,
+        tr,
+        va,
+        te,
+        k_max=2,
+        d_model=24,
+        n_layers=2,
+        pooling_agg="existential",
+        epochs=8,
+        batch_size=32,
+        lr=4e-3,
+        seed=11,
+    )
+    assert 0 <= boost["k_found"] <= 2
+    assert np.isfinite(boost["list_union_test_wracc"])
+
+
+def test_neurosymbolic_baselines_smoke() -> None:
+    """Verify Official Google NLM, PyTorch dILP, and Official Syflow run cleanly."""
+    from sqrt_sd.baselines.neurosymbolic_baselines import (
+        run_dilp_baseline,
+        run_official_nlm_baseline,
+        run_official_syflow_baseline,
+    )
+
+    ds = generate_coreference_benchmark(depth=1, n_entities=100, seed=13)
+    ser = serialize_relational_dataset(ds, max_hops=2)
+    tr = np.arange(60, dtype=np.int64)
+    va = np.arange(60, 80, dtype=np.int64)
+    te = np.arange(80, 100, dtype=np.int64)
+
+    nlm = run_official_nlm_baseline(ser, tr, va, te, depth=2, hidden_dim=8, epochs=4, seed=13)
+    assert nlm["backend"] == "official_google_nlm"
+    assert np.isfinite(nlm["test_wracc"])
+
+    dilp = run_dilp_baseline(ser, tr, va, te, n_steps=2, n_invented=4, epochs=6, seed=13)
+    assert dilp["backend"] == "dilp_pytorch"
+    assert np.isfinite(dilp["hard_test_wracc"])
+    assert "dilp_target(X) :- " in dilp["prolog"]
+
+    syf = run_official_syflow_baseline(ds, tr, te, prop_method="word_cross_n2", epochs=10, seed=13)
+    assert syf["backend"] == "official_syflow_and_finder"
+    assert np.isfinite(syf["top1_test_wracc"])
+
+
+def test_segs_genomics_and_hedwig_smoke() -> None:
+    """Verify SEGS ontology & PPI genomics generators and SEGS + Official Hedwig baselines."""
+    from sqrt_sd.baselines.segs_hedwig import (
+        run_official_hedwig_baseline,
+        run_segs_baseline,
+    )
+    from sqrt_sd.data.segs_genomics import (
+        generate_segs_ontology_benchmark,
+        generate_segs_ppi_relational_benchmark,
+    )
+
+    ds_ont = generate_segs_ontology_benchmark(n_genes=180, seed=21)
+    tr = np.arange(120, dtype=np.int64)
+    te = np.arange(120, 180, dtype=np.int64)
+    segs_res = run_segs_baseline(ds_ont, tr, te)
+    assert segs_res["backend"] == "segs_2008"
+    assert segs_res["top1_test_wracc"] > 0.03
+
+    hed_res = run_official_hedwig_baseline(ds_ont, tr, te, beam=8, depth=2, timeout_sec=15)
+    assert hed_res["backend"] == "official_hedwig_0.3.1"
+    assert np.isfinite(hed_res["top1_test_wracc"])
+
+    ds_ppi = generate_segs_ppi_relational_benchmark(n_genes=180, seed=22)
+    assert "ppi_partners" in ds_ppi.tables
+    assert ds_ppi.tables["genes"]["y"].mean() > 0.05
