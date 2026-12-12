@@ -115,6 +115,25 @@ def _format_count_prolog(
     return f"{head}(X) :- aggregate_all(count, ({', '.join(body_parts)}), C), C {op} {thr}."
 
 
+def _format_numeric_literal_prolog(
+    head_name: str,
+    child_table: str,
+    cond_lits: Sequence[Tuple[str, str]],
+    num_col: str,
+    thr: float,
+    op: str,
+) -> str:
+    """Render a 1-to-1 numeric threshold honestly as a Prolog numeric literal (not an AVG)."""
+    v = f"{child_table[0].upper()}1"
+    body = [f"has_{child_table}(X, {v})"]
+    for col, val in cond_lits:
+        body.append(f"{child_table}_{col}({v}, {val})")
+    body.append(f"{child_table}_{num_col}({v}, V)")
+    prolog_op = ">=" if op == ">=" else "=<"
+    body.append(f"V {prolog_op} {thr:.2f}")
+    return f"{head_name}(X) :- " + ", ".join(body) + "."
+
+
 def _format_avg_prolog(
     head: str,
     fk_table: str,
@@ -389,9 +408,8 @@ def extract_and_evaluate_hard_rule(
                     fin = avg_tr[np.isfinite(avg_tr)]
                     if len(fin) < 8 or np.std(fin) < 1e-6:
                         continue
-                    # Require genuinely multi-row averaging (not a 1-to-1 single-row threshold!)
-                    if float((cnt_tr[np.isfinite(avg_tr)] >= 2).mean()) < 0.15:
-                        continue
+                    # Distinguish genuine multi-row conditional AVG from 1-to-1 numeric literal
+                    is_multi_row = float((cnt_tr[np.isfinite(avg_tr)] >= 2).mean()) >= 0.15
                     thrs = np.unique(np.quantile(fin, np.linspace(0.1, 0.9, 17)))
                     for thr in thrs:
                         for op in (">=", "<="):
@@ -415,9 +433,15 @@ def extract_and_evaluate_hard_rule(
                                 and sc_tr > best_avg_cand.train_wracc + 1e-4
                             ):
                                 m_te = np.isfinite(avg_te) & (avg_te >= thr if op == ">=" else avg_te <= thr)
+                                r_type = "cond_avg" if is_multi_row else "numeric_literal"
+                                p_str = (
+                                    _format_avg_prolog(head_name, cname, cond_lits, ncol, float(thr), op)
+                                    if is_multi_row
+                                    else _format_numeric_literal_prolog(head_name, cname, cond_lits, ncol, float(thr), op)
+                                )
                                 best_avg_cand = ExtractedHardRule(
-                                    rule_type="cond_avg",
-                                    prolog=_format_avg_prolog(head_name, cname, cond_lits, ncol, float(thr), op),
+                                    rule_type=r_type,
+                                    prolog=p_str,
                                     rule_len=len(cond_lits) + 1,
                                     train_wracc=sc_tr,
                                     test_wracc=float(wracc(y_te, m_te.astype(np.float64))),

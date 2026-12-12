@@ -271,32 +271,33 @@ def generate_count_unsolvable_avg_benchmark(
     oid = 0
     for aid in range(n_entities):
         pos = bool(is_sub[aid])
-        n_wf = 5  # Fixed 5 matching (wire, flagged) orders -> COUNT(wire, flagged) is constant 5!
-        n_extra = int(rng.integers(3, 9))  # Variable total orders in [8..13]
-        n_tot = n_wf + n_extra
+        # 2x2 XOR-balanced conditional AVG design:
+        #   - Constant 5 orders in each of (wire,flagged), (wire,clear), (card,flagged), (card,clear)
+        #     -> every COUNT rule scores 0.000!
+        #   - Exact mirror high/low vectors across the 2x2 table
+        #     -> unconditional AVG, MAX, MIN, SUM, STD are 100% IDENTICAL across pos & neg (RELAGGS = 0.000)!
+        #     -> single-condition AVG(|wire), AVG(|flagged), AVG(|card), AVG(|clear) are all identically 400.0!
+        #   - ONLY the 2-condition conditional AVG(amount_num | wire, flagged) >= 400 separates positives!
+        hi_a = (np.array([440.0, 460.0, 480.0, 500.0, 520.0]) + rng.normal(0.0, 12.0, size=5)).clip(405.0, 560.0)
+        hi_b = (np.array([440.0, 460.0, 480.0, 500.0, 520.0]) + rng.normal(0.0, 12.0, size=5)).clip(405.0, 560.0)
+        lo_a = (np.array([280.0, 300.0, 320.0, 340.0, 360.0]) + rng.normal(0.0, 12.0, size=5)).clip(240.0, 395.0)
+        lo_b = (np.array([280.0, 300.0, 320.0, 340.0, 360.0]) + rng.normal(0.0, 12.0, size=5)).clip(240.0, 395.0)
 
-        # Exact individual-value overlap:
-        # Every positive AND negative has 2 high (550..650) and 2 low (200..300) wire&flagged orders,
-        # plus 1 middle order; positives shift EVERY wire&flagged order slightly upward (+140) so
-        # continuous AVG(amount_num | wire, flagged) is ~490 vs ~310 while NO single-order band
-        # threshold or count rule can cleanly separate them!
         if pos:
-            wf_amts = np.array([290.0, 340.0, 490.0, 620.0, 680.0]) + rng.normal(0.0, 22.0, size=5)
+            wf_amts, wc_amts, cf_amts, cc_amts = hi_a, lo_a, lo_b, hi_b
         else:
-            wf_amts = np.array([150.0, 210.0, 310.0, 410.0, 460.0]) + rng.normal(0.0, 22.0, size=5)
-        wf_amts = wf_amts.clip(80.0, 820.0)
+            wf_amts, wc_amts, cf_amts, cc_amts = lo_a, hi_a, hi_b, lo_b
 
-        # Adjust non-matching order amounts so overall account mean is identically 400.0!
-        target_sum = 400.0 * n_tot
-        rem_mean = (target_sum - float(wf_amts.sum())) / float(n_extra)
-        other_amts = rng.normal(rem_mean, 45.0, size=n_extra).clip(50.0, 900.0)
-        other_amts = other_amts + (rem_mean - float(other_amts.mean()))
+        n_extra = int(rng.integers(1, 6))  # Variable total cardinality in [21..25]
+        extra_amts = rng.normal(400.0, 15.0, size=n_extra).clip(340.0, 460.0)
 
-        recs: List[Tuple[str, str, float]] = [("wire", "flagged", float(a)) for a in wf_amts]
-        other_pairs = [("wire", "clear"), ("card", "flagged"), ("card", "clear"), ("ach", "clear")]
-        for a in other_amts:
-            ch, st = other_pairs[int(rng.integers(0, len(other_pairs)))]
-            recs.append((ch, st, float(a)))
+        recs: List[Tuple[str, str, float]] = (
+            [("wire", "flagged", float(a)) for a in wf_amts]
+            + [("wire", "clear", float(a)) for a in wc_amts]
+            + [("card", "flagged", float(a)) for a in cf_amts]
+            + [("card", "clear", float(a)) for a in cc_amts]
+            + [("ach", "clear", float(a)) for a in extra_amts]
+        )
         rng.shuffle(recs)
 
         for ch, st, amt in recs:

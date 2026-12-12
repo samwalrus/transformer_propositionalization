@@ -644,27 +644,42 @@ def test_4way_coreference_benchmark_marginals_matched() -> None:
 
 
 def test_count_unsolvable_avg_benchmark_properties() -> None:
-    """Verify COUNT-unsolvable continuous AVG benchmark has constant filtered count and balanced mean."""
+    """Verify 2x2 XOR conditional AVG benchmark balances COUNT, RELAGGS, and 1-condition AVG."""
     from sqrt_sd.data.synthetic.aggregates import generate_count_unsolvable_avg_benchmark
 
     ds = generate_count_unsolvable_avg_benchmark(n_entities=200, seed=11)
     tgt = ds.tables[ds.schema.target_table]
     pk = ds.schema.tables[ds.schema.target_table].primary_key
     orders = ds.tables["orders"]
-    assert abs(float(tgt["y"].mean()) - 0.25) < 0.05
-
-    # Every account must have exactly 5 (wire, flagged) orders
-    wf = orders[(orders["channel"] == "wire") & (orders["status"] == "flagged")]
-    counts = wf.groupby(pk).size()
-    assert (counts == 5).all() and len(counts) == len(tgt)
-
-    # Variable total cardinality (8..13)
-    tot_counts = orders.groupby(pk).size()
-    assert tot_counts.min() >= 8 and tot_counts.max() <= 13 and tot_counts.nunique() >= 4
-
-    # Conditional average separates positives (>= 400) from negatives (< 400) cleanly
-    cond_avg = wf.groupby(pk)["amount_num"].mean().reindex(tgt[pk]).to_numpy()
     y = tgt["y"].to_numpy()
+    assert abs(float(y.mean()) - 0.25) < 0.05
+
+    # Every account must have exactly 5 orders in each of the 4 (channel, status) cells
+    for ch in ("wire", "card"):
+        for st in ("flagged", "clear"):
+            cell = orders[(orders["channel"] == ch) & (orders["status"] == st)]
+            counts = cell.groupby(pk).size()
+            assert (counts == 5).all() and len(counts) == len(tgt)
+
+    # Variable total cardinality (21..25 due to 1..5 (ach, clear) filler orders)
+    tot_counts = orders.groupby(pk).size()
+    assert tot_counts.min() >= 21 and tot_counts.max() <= 25 and tot_counts.nunique() >= 4
+
+    # Unconditional MAX/MIN/AVG on non-filler orders are matched across positives and negatives
+    non_filler = orders[orders["channel"] != "ach"]
+    for fn in ("mean", "max", "min"):
+        vals = non_filler.groupby(pk)["amount_num"].agg(fn).reindex(tgt[pk]).to_numpy()
+        assert abs(float(vals[y == 1].mean()) - float(vals[y == 0].mean())) < 15.0
+
+    # Single-condition AVG(|wire) and AVG(|flagged) are ~400.0 with negligible pos-vs-neg difference
+    for mask_cond in (orders["channel"] == "wire", orders["status"] == "flagged"):
+        sub_avg = orders[mask_cond].groupby(pk)["amount_num"].mean().reindex(tgt[pk]).to_numpy()
+        assert abs(float(sub_avg[y == 1].mean()) - float(sub_avg[y == 0].mean())) < 15.0
+        assert abs(float(sub_avg.mean()) - 400.0) < 10.0
+
+    # Only 2-condition AVG(amount_num | wire, flagged) separates positives (>= 400) from negatives (< 400)
+    wf = orders[(orders["channel"] == "wire") & (orders["status"] == "flagged")]
+    cond_avg = wf.groupby(pk)["amount_num"].mean().reindex(tgt[pk]).to_numpy()
     assert cond_avg[y == 1].min() >= 400.0
     assert cond_avg[y == 0].max() < 400.0
 
@@ -709,3 +724,109 @@ def test_relsq_gnn_aggr_readout_and_extractor_ablations_smoke() -> None:
         ds, ser, tr, va, te, d_model=16, n_layers=2, attribution_mode="untrained_occlusion", epochs=1, seed=19
     )
     assert np.isfinite(r_untr["hard_test_wracc"])
+
+
+def test_row_entity_relsq_gnn_sparse_smoke() -> None:
+    """Verify O(M) Row-Entity RelSQ-GNN builds sparse FK graphs without dense edge tensors and runs."""
+    from sqrt_sd.models.row_entity_gnn import serialize_row_entity_dataset, train_row_entity_relsq_gnn
+
+    ds = generate_coreference_benchmark(depth=2, n_entities=120, n_distractor_attrs=2, seed=17)
+    rser = serialize_row_entity_dataset(ds, max_hops=3)
+    assert len(rser.graphs) == 120
+    # Verify O(M) FK edge count does not grow quadratically with attribute width
+    g0 = rser.graphs[0]
+    assert len(g0.fk_src) == len(g0.fk_dst)
+    assert len(g0.fk_src) <= 4 * g0.num_rows
+
+    tr = np.arange(72, dtype=np.int64)
+    va = np.arange(72, 96, dtype=np.int64)
+    te = np.arange(96, 120, dtype=np.int64)
+    res = train_row_entity_relsq_gnn(
+        ds, rser, tr, va, te, d_model=16, n_layers=2, epochs=5, batch_size=32, seed=17
+    )
+    assert res["vocab_size"] > 0
+    assert np.isfinite(res["hard_test_wracc"])
+    assert "subgroup_1(X) :- " in res["prolog"]
+
+
+def test_word_cross_n4_and_uncapped_prefilter() -> None:
+    """Verify 4-table Cross4 propositionalizer and uncapped WRAcc pre-filter solve 4-way parity."""
+    from sqrt_sd.baselines.official_baselines import run_official_pysubgroup
+    from sqrt_sd.data.synthetic.coreference import generate_4way_coreference_benchmark
+    from sqrt_sd.data.witemizer import wordification_feature_matrix
+
+    ds4 = generate_4way_coreference_benchmark(n_entities=160, n_distractor_attrs=0, seed=7)
+    _, vocab4 = wordification_feature_matrix(ds4, word_att_length=4, max_hops=4, cross_table=True)
+    assert any(w.count("__FK__") >= 3 for w in vocab4)
+
+    tr = np.arange(112, dtype=np.int64)
+    te = np.arange(112, 160, dtype=np.int64)
+    res = run_official_pysubgroup(
+        ds4,
+        tr,
+        te,
+        prop_method="word_cross_n4",
+        max_hops=4,
+        max_features=None,
+        wracc_prefilter_top=128,
+        num_subgroups=1,
+        depth=1,
+    )
+    assert res["top1_test_wracc"] > 0.14
+    assert len(res["top1_test_mask"]) == len(te)
+
+
+def test_numeric_literal_1to1_prolog_rendering() -> None:
+    """Single-row 1-to-1 numeric child joins must render as numeric_literal (V =< theta), not avg_list."""
+    import pandas as pd
+    from sqrt_sd.data.schema import DatasetSchema, ForeignKey, RelationalDataset, TableSpec
+    from sqrt_sd.models.aggregate_rule_extraction import extract_and_evaluate_hard_rule
+
+    rng = np.random.default_rng(5)
+    n = 120
+    score = rng.uniform(0.0, 20.0, size=n)
+    y = (score <= 5.0).astype(int)
+    schema = DatasetSchema(
+        name="one_to_one_num",
+        task_type="classification",
+        target_table="items",
+        target_column="y",
+        tables={
+            "items": TableSpec("items", "item_id", ["tier"]),
+            "stats": TableSpec("stats", "stat_id", ["kind", "metric"]),
+        },
+        foreign_keys=[ForeignKey("stats", "item_id", "items", "item_id")],
+    )
+    items = pd.DataFrame({"item_id": np.arange(n), "tier": ["a"] * n, "y": y})
+    stats = pd.DataFrame(
+        {"stat_id": np.arange(n), "item_id": np.arange(n), "kind": ["main"] * n, "metric": score}
+    )
+    ds = RelationalDataset(schema=schema, tables={"items": items, "stats": stats})
+    ser = serialize_relational_dataset(ds, max_hops=2)
+
+    tr = np.arange(80, dtype=np.int64)
+    te = np.arange(80, 120, dtype=np.int64)
+    rollout = np.ones((n, 1, ser.token_ids.shape[1]), dtype=np.float32) / ser.token_ids.shape[1]
+    tr_out = {"memberships": y[tr, None].astype(np.float32), "rollout_attn": rollout[tr]}
+    te_out = {"memberships": y[te, None].astype(np.float32), "rollout_attn": rollout[te]}
+    hard = extract_and_evaluate_hard_rule(
+        ds, ser, tr, te, tr_out, te_out, slot=0, allow_aggregates=True
+    )
+    assert hard.rule_type == "numeric_literal"
+    assert "avg_list" not in hard.prolog
+    assert "=<" in hard.prolog
+    assert hard.test_wracc > 0.14
+
+
+def test_official_treeliker_hifi_smoke() -> None:
+    """Verify official Java TreeLiker.jar (HiFi) executes cleanly if OpenJDK is available."""
+    from sqrt_sd.baselines.official_baselines import run_official_treeliker
+
+    ds = generate_coreference_benchmark(depth=1, n_entities=80, n_distractor_attrs=0, seed=11)
+    tr = np.arange(56, dtype=np.int64)
+    te = np.arange(56, 80, dtype=np.int64)
+    res = run_official_treeliker(ds, tr, te, algorithm="hifi", timeout_sec=20)
+    assert res["status"] in ("ok", "unavailable", "timeout")
+    if res["status"] == "ok":
+        assert res["prop_feature_dim"] > 0
+        assert np.isfinite(res["top1_test_wracc"])

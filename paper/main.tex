@@ -88,7 +88,7 @@ and Executable Prolog Rule Extraction\par}
 \begin{minipage}{0.92\textwidth}
 \small
 \textbf{Abstract.}\;
-Relational Subgroup Discovery (SD) seeks concise, human-auditable rules characterizing subsets of entities whose target distribution deviates from the population baseline across multi-table schemas. Traditional two-stage pipelines flatten linked tables via propositionalization (Wordification, RSD, RELAGGS) before applying a propositional rule miner (DSSD, SSD++). Flattening prior to relational composition either collapses entity co-reference (under atomic $n=1$ bags) or triggers combinatorial feature expansion (under $n \ge 2$ compound joins). In this monograph, we develop and systematically evaluate two end-to-end neural-symbolic architectures operating over entity-indexed atomic tokens: \RelSQTrf{} (a schema-masked relational Transformer) and \RelSQGNN{} (a relation-typed \texttt{RGCNConv} encoder with pure \texttt{global\_max\_pool} readout, leave-one-out token-occlusion witness attribution, hybrid conditional-aggregate channels, and validation-pruned Prolog rule extraction). Both models emit standalone, executable Prolog clauses---covering multi-table existential conjunctions as well as conditional \texttt{COUNT} and quantitative-only \texttt{AVG} aggregates---and are evaluated strictly on their hard rules, separated from black-box classifier references. To make attention, message passing, and neurosymbolic tensor architectures accessible to readers from a formal logic and Inductive Logic Programming (ILP) background, we include a logic-first guide and formal expressivity proofs establishing general-$k$ pre-join collapse, linear-$L$ relational hop reach with clipped-ReLU existential gates, and the WRAcc classifier-ceiling theorem. Empirically, we benchmark against upstream implementations of Popper~5.0 (\texttt{--noisy} MaxSynth), Metagol, RuleList (SSD++, under both absolute and normalized gain), \texttt{pysubgroup}~2.0 (DSSD/EMM), PyTorch Geometric R-GCN, Google Neural Logic Machines (with a lightweight stdlib shim), Syflow (\texttt{And\_Finder} with Bernoulli KL loss), and Hedwig~0.3.1, alongside $\partial$ILP, SEGS~(2008), exact Subramanian et al.\ (2005) preranked GSEA, count-preserving Wordification, RELAGGS, and Vens/Blockeel conditional aggregates across eight sequential experimental suites---including shortcut-free 3-table and 4-table parity tasks, variable-cardinality \texttt{COUNT} and \texttt{COUNT}-unsolvable continuous \texttt{AVG}, noisy and probabilistic cohorts, a synthetic ontology/PPI stress test, eleven classic/single-table and custom pre-race \texttt{rel-f1} tasks (with a chronological temporal split and untrained/univariate extractor ablations), DFD-validated EMM, isolated-subprocess OS peak RSS profiling, and a real-world genomics study pairing Subramanian et al.'s \texttt{P53} and \texttt{Leukemia} expression cohorts with 1,520 production human GO-CAM causal activity models. \RelSQGNN{} with pure \texttt{global\_max\_pool} and leave-one-out occlusion recovers exact 3-table ($10/10$ seeds) and 4-table ($8/10$ seeds) Prolog rules from atomic tokens where $k \le 3$ compound Wordification, dense schema-masked attention, and untrained/univariate extractors fail, solves both filtered \texttt{COUNT} and \texttt{COUNT}-unsolvable continuous \texttt{AVG}, matches top baselines under heavy label noise, and uncovers statistically significant AML vs.\ ALL causal-topology rules in real human GO-CAMs ($\mathrm{OR}=3.02, p=1.59 \times 10^{-8}$), while classical symbolic pipelines and univariate extractors remain stronger and orders of magnitude faster on standard low-hop real and single-table benchmarks.
+Relational Subgroup Discovery (SD) seeks concise, auditable rules characterizing subsets of entities whose target distribution deviates from the population baseline across multi-table schemas. Traditional two-stage pipelines flatten linked tables via propositionalization (Wordification, RSD, TreeLiker/HiFi, RELAGGS) before applying a rule miner (DSSD, SSD++), trading off pre-join co-reference collapse ($n=1$) against $O((TC)^k)$ feature expansion ($n \ge 2$). In this monograph, we develop and evaluate end-to-end neural-symbolic relational architectures over entity-indexed atomic tokens---\RelSQTrf{} (schema-masked Transformer), token-level \RelSQGNN{} (residual PyG \texttt{RGCNConv} with \texttt{global\_max\_pool}, leave-one-out token occlusion, and validation-pruned Prolog extraction), and a sparse $O(M)$-edge Row-Entity \RelSQGNN{}---evaluated strictly on their executable Prolog rules separated from black-box classifier ceilings. We prove general-$k$ pre-join co-reference collapse, linear-$L$ hop reach with exact rescaled clipped-ReLU existential gates, and the population WRAcc classifier-ceiling theorem, accompanied by a logic-first guide for ILP readers. Across eight experimental suites comparing 17 upstream and audited baselines---including uncapped WRAcc-filtered \texttt{Cross3}/\texttt{Cross4}, official Java \texttt{TreeLiker.jar} (HiFi \& RelF), Popper~5.0 (up to \texttt{max\_body=8, max\_vars=5}), Metagol, SSD++, DSSD, Hedwig~0.3.1, SEGS, GSEA, Google NLM, Syflow, $\partial$ILP, and PyG R-GCN---our controlled ablations establish an honest, diagnostic picture: \RelSQGNN{} recovers exact 3- and 4-table Prolog rules from atomic tokens at narrow width ($C \le 2$), yet uncapped order-matched \texttt{Cross3}/\texttt{Cross4} solves those tasks faster while wide-row strict parity ($C \ge 8$) defeats SGD even in $O(M)$ row graphs, and simple univariate or aggregate extractors match or beat trained GNNs on most real low-hop and continuous-\texttt{AVG} benchmarks. Finally, on real human expression data paired with 1,520 production GO-CAM causal models, we subject discovered causal-topology hypotheses to model-grouped CV, pooled out-of-fold testing, full-pipeline DFD permutation, and nuclear-lumen and annotation-density controls.
 \end{minipage}
 
 \vspace{1.0cm}
@@ -200,6 +200,13 @@ Because the logical variable \texttt{R1} is shared across \texttt{relatives\_rol
   \item \textbf{Existential vs.\ Aggregate Limits:} Purely existential first-order clauses cannot express cardinality or numeric aggregations over one-to-many joins---such as \emph{``at least 3 flagged wire orders''} or \emph{``genes with $\ge 2$ druggable cytokine-signaling PPI partners''}. Meanwhile, unconditional SQL-style propositionalizers like RELAGGS~\cite{krogel2001relaggs} compute table-wide averages or counts that cancel out when a filter condition must be applied \emph{inside} the aggregate~\cite{vanassche2006forf}.
 \end{enumerate}
 
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig_diag1_trains_end_to_end.pdf}
+  \caption{End-to-end visual walkthrough of neural-guided relational subgroup discovery on Michalski's classic East/West Trains benchmark: raw structured entities (\texttt{trains} + \texttt{cars} tables) are serialized into an entity-indexed typed graph (preserving \textsc{SameEntity} and directed FK bindings), encoded by relation-typed \texttt{RGCNConv} layers with \texttt{global\_max\_pool}, attributed via leave-one-out token occlusion, and converted into an executable, validation-pruned Prolog rule.}
+  \label{fig:trains-end-to-end}
+\end{figure}
+
 \section{Characterization, Subjectivity, and Scientific Language Bias}
 \label{sec:language-bias}
 
@@ -246,7 +253,7 @@ In functional genomics, Trajkovski, Lavra\v{c}, and Tolar~\cite{trajkovski2008se
 \section{Inductive Logic Programming, Neurosymbolic Systems, and Relational Deep Learning}
 Inductive Logic Programming (ILP) induces explicit first-order logic programs directly without flattening~\cite{lavrac1994ilp}. Metagol~\cite{muggleton2015metagol} uses Meta-Interpretive Learning over dyadic Datalog metarules (notably the \emph{Chain} metarule $P(A,B) \leftarrow Q(A,C), R(C,B)$) and achieves genuine hierarchical predicate invention of intermediate predicates, but assumes noise-free data. Popper~\cite{cropper2021popper} learns programs via Answer Set Programming (ASP) constraint generation from failed hypotheses; its MaxSynth extension~\cite{hocquette2024maxsynth} (Popper~5.0 \texttt{--noisy}) optimizes an MDL trade-off between clause size and training errors, making modern ILP genuinely noise-tolerant.
 
-Neurosymbolic approaches relax logical deduction into differentiable tensor operations: $\partial$ILP~\cite{evans2018dilp} learns continuous softmax weights over candidate Horn clause templates evaluated via fuzzy forward chaining; Neural Logic Machines (NLM)~\cite{dong2019nlm} apply shared-weight neural networks over multi-arity predicate tensors with explicit quantifier layers; and Syflow~\cite{xu2024syflow} performs end-to-end differentiable subgroup discovery on tabular inputs via a conjunctive neural layer (\texttt{And\_Finder}) maximizing KL-divergence. Domingos~\cite{domingos2025tensor} further explores algebraic unifications of symbolic rules and tensor contractions. On the theoretical connection between GNNs and logic, Xu et al.~\cite{xu2019gin} proved that sum aggregation dominates mean/max aggregation in multiset injectivity, Barcel\'o et al.~\cite{barcelo2020gnnlogic} characterized the logical expressiveness of message-passing GNNs in guarded first-order logic ($\mathrm{FOC}_2$), and Tena Cucala et al.~\cite{tenacucala2022gnndatalog} extracted sound monotonic Datalog programs directly from max-pooling GNNs. On sets and database graphs, Deep Sets~\cite{zaheer2017deepsets}, Set Transformers~\cite{lee2019settransformer}, Slot Attention~\cite{locatello2020slot}, sparse attention ($\alpha$-Entmax / Sparsemax)~\cite{martins2016sparsemax,peters2019entmax}, RAT-SQL~\cite{wang2020ratsql} (relation-aware schema attention), Graphormer~\cite{ying2021graphormer}, Relational Deep Learning (RDL)~\cite{fey2024rdl}, RelBench~\cite{robinson2024relbench}, cell-level Relational Transformers~\cite{ranjan2026reltransformer}, and PyTorch Geometric R-GCN~\cite{schlichtkrull2018rgcn,fey2019pyg} form the modern neural foundation.
+Neurosymbolic approaches relax logical deduction into differentiable tensor operations: $\partial$ILP~\cite{evans2018dilp} learns continuous softmax weights over candidate Horn clause templates evaluated via fuzzy forward chaining; Neural Logic Machines (NLM)~\cite{dong2019nlm} apply shared-weight neural networks over multi-arity predicate tensors with explicit quantifier layers; and Syflow~\cite{xu2024syflow} performs end-to-end differentiable subgroup discovery on tabular inputs via a conjunctive neural layer (\texttt{And\_Finder}) maximizing KL-divergence. Domingos~\cite{domingos2025tensor} further explores algebraic unifications of symbolic rules and tensor contractions. On the theoretical connection between GNNs and logic, Xu et al.~\cite{xu2019gin} proved that sum aggregation dominates mean/max aggregation in multiset injectivity, Barcel\'o et al.~\cite{barcelo2020gnnlogic} characterized plain message-passing GNNs by \emph{graded modal logic} (and guarded two-variable first-order logic with counting, $\mathrm{FOC}_2$, when global readouts are added), and Tena Cucala et al.~\cite{tenacucala2022gnndatalog} extracted sound monotonic Datalog programs directly from max-pooling GNNs. On sets and database graphs, Deep Sets~\cite{zaheer2017deepsets}, Set Transformers~\cite{lee2019settransformer}, Slot Attention~\cite{locatello2020slot}, sparse attention ($\alpha$-Entmax / Sparsemax)~\cite{martins2016sparsemax,peters2019entmax}, RAT-SQL~\cite{wang2020ratsql} (relation-aware schema attention), Graphormer~\cite{ying2021graphormer}, Relational Deep Learning (RDL)~\cite{fey2024rdl}, RelBench~\cite{robinson2024relbench}, cell-level Relational Transformers~\cite{ranjan2026reltransformer}, and PyTorch Geometric R-GCN~\cite{schlichtkrull2018rgcn,fey2019pyg} form the modern neural foundation.
 
 \section{Complete Baseline Provenance and Implementation Parity}
 \label{sec:provenance}
@@ -419,12 +426,12 @@ Let $\mathcal{M}_L$ be any $L$-layer node-level encoder over $G(x)$---either 1-h
 \begin{proof}
 \emph{(a)} By induction on $\ell$: at $\ell=0$, $h_i^{(0)}$ depends only on vertex $i$ (distance $0$). At layer $\ell$, $h_i^{(\ell)}$ is a function solely of $\{h_j^{(\ell-1)} : j \in \mathcal{N}(i)\}$, each of which by induction depends only on vertices within distance $\ell{-}1$ of $j$; hence $h_i^{(\ell)}$ depends only on vertices within distance $\ell$ of $i$. Unlike Metagol's \emph{Chain} metarule $P(A,B) \leftarrow Q(A,C) \land R(C,B)$---which composes binary adjacency matrices $M_P = M_Q M_R$ and can double path length via repeated squaring ($A^{2^L}$)---node-level 1-hop encoders update unary vertex representations $h_i^{(\ell)}$ rather than pairwise edge tensors, strictly bounding hop reach to $L$.
 
-\emph{(b)} Root the query tree $Q$ at $v^*$ of height $r$, and assign each sub-query $q$ a dedicated coordinate. Token embeddings initialize leaf indicators in $\{0,1\}$. At each tree level, if an unclipped sum over $k_u$ required child sub-queries were thresholded directly at $k_u - \tfrac{1}{2}$, two neighbors satisfying one sub-query $q_1$ (sum $=2$) and zero neighbors satisfying $q_2$ could spuriously trigger the gate. Therefore, each child sub-query coordinate $s_c = \sum_{j \in \mathcal{N}_{r_c}(u)} z_{j,c} \in \mathbb{Z}_{\ge 0}$ is first clipped into $\{0,1\}$ via the existential indicator $\tilde{z}_{u,c} = \mathrm{ReLU}(s_c) - \mathrm{ReLU}(s_c - 1) = \min(1, s_c)$ (implementable by two ReLU units in one extra sub-layer). Only then does node $u$ apply the conjunctive gate $\mathrm{ReLU}(\sum_{c=1}^{k_u} \tilde{z}_{u,c} - (k_u - \tfrac{1}{2}))$, which is strictly positive iff every required child sub-query $c \in \{1,\dots,k_u\}$ has at least one matching neighbor. By layer $2r$ (or $r$ layers with a 2-layer node MLP), the root coordinate at $v^*$ is strictly positive iff $G(x) \models Q$ at $v^*$, and \texttt{global\_max\_pool} over $V_x$ outputs a strictly positive value iff such a witness exists. \qed
+\emph{(b)} Root the query tree $Q$ at $v^*$ of height $r$, and assign each sub-query $q$ a dedicated coordinate. Token embeddings initialize leaf indicators in $\{0,1\}$. At each tree level, if an unclipped sum over $k_u$ required child sub-queries were thresholded directly at $k_u - \tfrac{1}{2}$, two neighbors satisfying one sub-query $q_1$ (sum $=2$) and zero neighbors satisfying $q_2$ could spuriously trigger the gate. Therefore, each child sub-query coordinate $s_c = \sum_{j \in \mathcal{N}_{r_c}(u)} z_{j,c} \in \mathbb{Z}_{\ge 0}$ is first clipped into $\{0,1\}$ via the existential indicator $\tilde{z}_{u,c} = \mathrm{ReLU}(s_c) - \mathrm{ReLU}(s_c - 1) = \min(1, s_c)$ (implementable by two ReLU units in one extra sub-layer). Only then does node $u$ apply the rescaled conjunctive gate $2 \cdot \mathrm{ReLU}(\sum_{c=1}^{k_u} \tilde{z}_{u,c} - (k_u - \tfrac{1}{2})) \in \{0, 1\}$, which outputs exactly $1$ iff every required child sub-query $c \in \{1,\dots,k_u\}$ has at least one matching neighbor (and $0$ otherwise), preserving the exact $\{0,1\}$ binary induction across layers. By layer $2r$ (or $r$ layers with a 2-layer node MLP), the root coordinate at $v^*$ equals $1$ iff $G(x) \models Q$ at $v^*$, and \texttt{global\_max\_pool} over $V_x$ outputs $1$ iff such a witness exists. \qed
 \end{proof}
 
-\begin{remark}[Single-Witness Condition for Leave-One-Out Occlusion]
+\begin{remark}[Single-Witness and Faithfulness Condition for Leave-One-Out Occlusion]
 \label{rem:occlusion}
-Leave-one-out token occlusion~\cite{zeiler2014occlusion,li2016erasure} scores a token $v \in V_x$ by $\mathrm{drop}(v \mid G) = \max(0, \mathrm{logit}(G) - \mathrm{logit}(G \setminus \{v\}))$. If $G$ contains a \emph{unique} minimal witness subgraph for an existential clause, deleting any token $v$ on that witness breaks satisfaction and produces $\mathrm{drop}(v \mid G) > 0$. Whenever $G$ contains a \emph{spare witness}---such as two disjoint satisfying chains, or $C \ge \theta + 1$ matching rows for a \texttt{COUNT} rule with threshold $\theta$---single-token deletion leaves the rule satisfied and $\mathrm{drop}(v \mid G) \approx 0$. Consequently, occlusion relies on minimal-witness or boundary training instances ($C = \theta$) rather than providing an unconditional necessary-and-sufficient characterization on every entity.
+Leave-one-out token occlusion~\cite{zeiler2014occlusion,li2016erasure} scores a token $v \in V_x$ by $\mathrm{drop}(v \mid G) = \max(0, \mathrm{logit}(G) - \mathrm{logit}(G \setminus \{v\}))$. Under a \emph{model faithfulness} assumption---that the trained network implements the minimal existential query without relying on redundant correlated surrogates---if $G$ contains a \emph{unique} minimal witness subgraph for an existential clause, deleting any token $v$ on that witness breaks satisfaction and produces $\mathrm{drop}(v \mid G) > 0$. Whenever $G$ contains a \emph{spare witness}---such as two disjoint satisfying chains, or $C \ge \theta + 1$ matching rows for a \texttt{COUNT} rule with threshold $\theta$---or the trained network is unfaithful, single-token deletion leaves the prediction unchanged and $\mathrm{drop}(v \mid G) \approx 0$. Consequently, occlusion relies on faithful minimal-witness or boundary training instances ($C = \theta$) rather than providing an unconditional necessary-and-sufficient characterization on every entity.
 \end{remark}
 
 \begin{remark}[Intra-Row Cliques vs.\ Row-Hub Sparsity]
@@ -439,7 +446,7 @@ Let $\bar{y} = P(Y{=}1) \in (0,1)$, and consider the prior-balanced weighted bin
   \mathcal{L}_{\mathrm{bal}}(s) \;=\; -\mathbb{E}\!\left[ (1-\bar{y})\,Y \log s(x) \;+\; \bar{y}\,(1-Y)\log\bigl(1-s(x)\bigr) \right].
   \label{eq:bal-bce}
 \end{equation}
-The pointwise minimizer $s^*(x)$ satisfies $s^*(x) > \tfrac{1}{2} \iff P(Y{=}1 \mid x) > \bar{y}$. Therefore, thresholding $s^*(x)$ at $\tfrac{1}{2}$ recovers the exact global maximizer of $\WRAcc(S)$ over all measurable subsets $S \subseteq \mathcal{X}$.
+The pointwise \emph{population Bayes-risk minimizer} $s^*(x)$ satisfies $s^*(x) > \tfrac{1}{2} \iff P(Y{=}1 \mid x) > \bar{y}$. Therefore, thresholding $s^*(x)$ at $\tfrac{1}{2}$ recovers the exact global maximizer of population $\WRAcc(S)$ over all measurable subsets $S \subseteq \mathcal{X}$. (This characterizes the population optimum and does not guarantee finite-sample gradient-descent convergence to $s^*$.)
 \end{proposition}
 \begin{proof}
 Differentiating the conditional risk with respect to $s(x)$ and setting it to zero gives:
@@ -538,7 +545,7 @@ We instantiate Proposition~\ref{prop:collapse} at two depths ($N=1{,}200$, $25\%
 
 \begin{table}[htbp]
 \centering
-\caption{Experiment 1: Shortcut-free 3-table (left) and 4-table (right) co-reference parity across 10 seeds (Mean $\pm$ Sample SD, \texttt{ddof=1}; ceiling $= 0.1875$), including explicit \texttt{RGCNConv} aggregation (\texttt{add} vs.\ \texttt{mean}), readout (\texttt{max}, \texttt{max\_attn}, \texttt{attn}, \texttt{mean}), and extractor-only (untrained/univariate) ablations.}
+\caption{Experiment 1: Shortcut-free 3-table ($C=2$) and 4-table ($C=0$) co-reference parity (Mean $\pm$ Sample SD, \texttt{ddof=1}; ceiling $= 0.1875$), including order-matched uncapped \texttt{Cross4}$\to$DSSD, official Java \texttt{TreeLiker} (\texttt{HiFi}/\texttt{RelF}), Popper~5.0 (\texttt{max\_body=8, max\_vars=5}), sparse $O(M)$ Row-Entity \RelSQGNN{}, and 30-seed paired ablations isolating \texttt{add}/\texttt{mean}, pure \texttt{max}/\texttt{max\_attn}, and LOO occlusion vs.\ GradNorm.}
 \label{tab:exp1-7-coref3}
 \scriptsize
 \setlength{\tabcolsep}{3.5pt}
@@ -549,95 +556,104 @@ We instantiate Proposition~\ref{prop:collapse} at two depths ($N=1{,}200$, $25\%
 \cmidrule(lr){2-4}\cmidrule(lr){5-7}
 \textbf{Method / Ablation Variant} & \textbf{Hard WRAcc} & \textbf{Fidelity} & \textbf{Solved} & \textbf{Hard WRAcc} & \textbf{Fidelity} & \textbf{Solved} \\
 \midrule
-Cross2 $\to$ Official DSSD & $-0.0011 \pm 0.0063$ & --- & $0/10$ & $+0.0085 \pm 0.0166$ & --- & $0/10$ \\
-Cross3 $\to$ Official DSSD & $+0.1875 \pm 0.0000$ & --- & $10/10$ & $+0.0036 \pm 0.0167$ & --- & $0/10$ \\
-RSD ($d=3$) / Cross2 $\to$ SSD++ & $-0.0001 \pm 0.0064$ & --- & $0/10$ & --- & --- & --- \\
-Official Popper 5.0 (15s) / Metagol (12s) & $-0.0071 \pm 0.0078$ & --- & $0/10$ & --- & --- & --- \\
-$\partial$ILP (Hard Prolog) & $+0.0191 \pm 0.0596$ & --- & $1/10$ & --- & --- & --- \\
-\RelSQTrf{}-Entmax / Softmax (Hard) & $+0.0752 \pm 0.0967$ & $0.710$ & $4/10$ & --- & --- & --- \\
+Cross2 $\to$ Official DSSD (10 seeds) & $-0.0011 \pm 0.0063$ & --- & $0/10$ & $+0.0085 \pm 0.0166$ & --- & $0/10$ \\
+Cross3 $\to$ Official DSSD (10 seeds) & $+0.1875 \pm 0.0000$ & --- & $10/10$ & $+0.0036 \pm 0.0167$ & --- & $0/10$ \\
+\textbf{Uncapped Cross4 $\to$ Official DSSD (10 seeds)} & --- & --- & --- & $\mathbf{+0.1875 \pm 0.0000}$ & --- & $\mathbf{10/10}$ \\
+Official Java \texttt{TreeLiker} (\texttt{HiFi} / \texttt{RelF}, 5 seeds) & --- & --- & --- & $0.0000 / 0.0000$ & --- & $0/5$ \\
+Official Popper 5.0 (\texttt{b=8, v=5, 60s}, 5 seeds) & $-0.0071 \pm 0.0078$ & --- & $0/10$ & $+0.0435 \pm 0.0826$ & --- & $1/5$ \\
+$\partial$ILP (Hard Prolog, 10 seeds) & $+0.0191 \pm 0.0596$ & --- & $1/10$ & --- & --- & --- \\
+\RelSQTrf{}-Entmax / Softmax (Hard, 10 seeds) & $+0.0752 \pm 0.0967$ & $0.710$ & $4/10$ & --- & --- & --- \\
 \midrule
-Univariate Extractor Only (No GNN) & $+0.0025 \pm 0.0051$ & --- & $0/10$ & $-0.0033 \pm 0.0176$ & --- & $0/10$ \\
-Untrained \RelSQGNN{} + LOO Occlusion & $+0.0010 \pm 0.0093$ & $0.638$ & $0/10$ & $+0.0009 \pm 0.0175$ & $0.586$ & $0/10$ \\
-\RelSQGNN{} (\texttt{add}, \texttt{max\_attn}, LOO) & $+0.1510 \pm 0.0769$ & $0.894$ & $8/10$ & $+0.1313 \pm 0.0906$ & $0.925$ & $7/10$ \\
-\RelSQGNN{} (\texttt{mean}, \texttt{max\_attn}, LOO) & $+0.1500 \pm 0.0791$ & $0.950$ & $8/10$ & $+0.1313 \pm 0.0906$ & $0.925$ & $7/10$ \\
-\RelSQGNN{} (\texttt{add}, \texttt{mean}-pool, LOO) & $+0.1500 \pm 0.0791$ & $0.950$ & $8/10$ & --- & --- & --- \\
-\RelSQGNN{} (\texttt{add}, \texttt{attn}-pool, LOO) & $+0.1656 \pm 0.0692$ & $0.951$ & $9/10$ & --- & --- & --- \\
-\RelSQGNN{} (\texttt{add}, \texttt{max\_attn}, GradNorm) & $+0.1688 \pm 0.0593$ & $0.975$ & $9/10$ & --- & --- & --- \\
-\textbf{\RelSQGNN{} (\texttt{add}, pure \texttt{max}-pool, LOO)} & $\mathbf{+0.1875 \pm 0.0000}$ & $\mathbf{1.000}$ & $\mathbf{10/10}$ & $\mathbf{+0.1500 \pm 0.0791}$ & $\mathbf{0.950}$ & $\mathbf{8/10}$ \\
+Univariate Extractor Only (No GNN, 10 seeds) & $+0.0025 \pm 0.0051$ & --- & $0/10$ & $-0.0033 \pm 0.0176$ & --- & $0/10$ \\
+Untrained \RelSQGNN{} + LOO Occlusion (10 seeds) & $+0.0010 \pm 0.0093$ & $0.638$ & $0/10$ & $+0.0009 \pm 0.0175$ & $0.586$ & $0/10$ \\
+\RelSQGNN{} (\texttt{add}, pure \texttt{max}, GradNorm, \textbf{30 seeds}) & $+0.1314 \pm 0.0873$ & $0.869$ & $21/30$ & --- & --- & --- \\
+\RelSQGNN{} (\texttt{add}, \texttt{max\_attn}, GradNorm, \textbf{30 seeds}) & $+0.1378 \pm 0.0839$ & $0.908$ & $22/30$ & --- & --- & --- \\
+\RelSQGNN{} (\texttt{add}, \texttt{max\_attn}, LOO, \textbf{30 seeds}) & $+0.1810 \pm 0.0354$ & $0.972$ & $29/30$ & $+0.1313 \pm 0.0906$ & $0.925$ & $7/10$ \\
+\RelSQGNN{} (\texttt{add}, pure \texttt{max}, LOO, \textbf{30 seeds}) & $+0.1811 \pm 0.0348$ & $0.977$ & $29/30$ & $+0.1500 \pm 0.0791$ & $0.950$ & $8/10$ \\
+\textbf{\RelSQGNN{} (\texttt{mean}, pure \texttt{max}, LOO, 30 seeds)} & $\mathbf{+0.1875 \pm 0.0000}$ & $\mathbf{0.999}$ & $\mathbf{30/30}$ & $+0.1313 \pm 0.0906^*$ & $0.925$ & $7/10$ \\
+Row-Entity \RelSQGNN{} (Sparse $O(M)$, 5 seeds) & --- & --- & --- & $0.0000$ (soft $.1875$) & $0.750$ & $0/5$ \\
 \midrule
 PropStar / Google NLM (BB Ref.) & $-0.0028 \pm 0.0066$ & --- & $0/10$ & --- & --- & --- \\
-\RelSQGNN{} Soft Network (BB Ref.) & $+0.1875 \pm 0.0000$ & --- & $10/10$ & $+0.1875 \pm 0.0000$ & --- & $10/10$ \\
+\RelSQGNN{} Soft Network (BB Ref.) & $+0.1874 \pm 0.0006$ & --- & $30/30$ & $+0.1875 \pm 0.0000$ & --- & $10/10$ \\
 Official PyG R-GCN (BB Ref.) & $+0.1873 \pm 0.0005$ & --- & $10/10$ & $+0.1869 \pm 0.0013$ & --- & $10/10$ \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
+\vspace{2pt}
+\footnotesize{\emph{Note:} $^*$4-table \texttt{mean} row uses \texttt{max\_attn} (10 seeds). At $C=2$ on 4-table parity, uncapped \texttt{Cross4}$\to$DSSD still achieves $0.1875 \pm 0.0000$ ($10/10$, $47{,}745$ raw features, $1.55$~s), whereas \texttt{TreeLiker} times out ($30$~s), Popper scores $0.0102$, and Row-Entity \RelSQGNN{} scores $-0.0077$ soft / $0.0025$ hard.}
 \end{table}
 
 \begin{figure}[htbp]
   \centering
   \includegraphics[width=\textwidth]{figures/fig_c1_coref3_and_4way_ablations.pdf}
-  \caption{Experiment 1: Controlled 10-seed ablations on shortcut-free 3-table (a) and 4-table (b) co-reference parity. On 4-table parity, both \texttt{Cross2} $\to$ DSSD and \texttt{Cross3} $\to$ DSSD collapse to chance ($0/10$), whereas \RelSQGNN{} with pure \texttt{global\_max\_pool} and LOO occlusion recovers verbatim 4-hop Prolog rules on $8/10$ seeds (soft $10/10$) from 26 atomic tokens.}
+  \caption{Experiment 1: Controlled 10-seed overview of shortcut-free 3-table (a) and 4-table (b) co-reference parity (refined at 30 seeds and augmented with order-matched uncapped \texttt{Cross4}, \texttt{TreeLiker}, and Popper \texttt{b=8, v=5} in Table~\ref{tab:exp1-7-coref3}).}
   \label{fig:coref3-agg}
 \end{figure}
 
 \paragraph{Key Findings (Table~\ref{tab:exp1-7-coref3} and Fig.~\ref{fig:coref3-agg}).}
 \begin{enumerate}[leftmargin=1.6em]
-  \item \textbf{Clean win over \texttt{Cross3} $\to$ DSSD on 4-table parity:} While \texttt{Cross3} $\to$ DSSD ties \RelSQGNN{} on 3-table parity at $C=2$ ($6{,}094$ features), on 4-table parity both \texttt{Cross2} ($0.0085$, $0/10$) and \texttt{Cross3} ($0.0036$, $0/10$) collapse to chance. \RelSQGNN{} (\texttt{add}, pure \texttt{global\_max\_pool}, LOO occlusion) solves $10/10$ seeds softly ($0.1875$) and extracts exact 4-hop Prolog rules on $8/10$ seeds ($0.1500 \pm 0.0791$, fidelity $0.950$, $16.3$~s/seed, paired vs.\ \texttt{Cross3}: $p_{\text{ttest}}=0.0002$, $p_{\text{Wilcoxon}}=0.0039$):
+  \item \textbf{Exact 4-table Prolog recovery vs.\ order-matched uncapped \texttt{Cross4}:} On 4-table parity ($C=0$), \RelSQGNN{} solves $10/10$ seeds softly ($0.1875$) and extracts the verbatim 4-hop Prolog clause on $8/10$ seeds ($0.1500 \pm 0.0791$, fidelity $0.950$, $15.8$~s/seed):
 \begin{lstlisting}
 subgroup_1(X) :- has_relatives(X, R1), relatives_role(R1, mother),
     has_workplaces(R1, W1), workplaces_dept(W1, oncology),
     has_projects(W1, P1), projects_domain(P1, genomics),
     has_grants(P1, G1), grants_status(G1, funded).
 \end{lstlisting}
-  \item \textbf{Pure \texttt{global\_max\_pool} isolates the strongest readout; \texttt{aggr='add'} $\approx$ \texttt{aggr='mean'}:} Explicitly passing \texttt{aggr='add'} vs.\ PyG's default \texttt{aggr='mean'} yields virtually identical hard-rule accuracy ($0.1510$ vs.\ $0.1500$ on 3-way; identical $0.1313$ on 4-way under \texttt{max\_attn}). By contrast, replacing composite \texttt{max\_attn} with pure \texttt{global\_max\_pool} (\texttt{readout='max'}) raises extraction to $10/10$ ($0.1875 \pm 0.0000$, fidelity $1.000$; paired vs.\ \RelSQTrf{} $4/10$: $p_{\text{ttest}}=0.0052$, $p_{\text{Wilcoxon}}=0.031$) on 3-way parity and $8/10$ on 4-way parity because eliminating auxiliary mean/attention channels concentrates LOO logit drops strictly on the witness chain.
+  It clearly outperforms bounded-$k$ \texttt{Cross2}/\texttt{Cross3} ($0/10$), official Java \texttt{TreeLiker} (\texttt{HiFi} and \texttt{RelF}, both $0/5$ in $4.2$--$6.7$~s), Popper~5.0 even with full representational capacity \texttt{max\_body=8, max\_vars=5} ($1/5$, $0.0435$ at $60$~s), and untrained/univariate extractors ($0/10$). Crucially, however, \textbf{uncapped order-matched \texttt{Cross4} $\to$ DSSD solves 4-table parity on $10/10$ seeds in $0.32$~s} ($1{,}997$ features at $C=0$; and $1.55$~s with $47{,}745$ features at $C=2$, where both clique and Row-Entity GNNs fail).
+  \item \textbf{30-seed paired proof that LOO occlusion outperforms GradNorm---while \texttt{add}/\texttt{mean} and \texttt{max}/\texttt{max\_attn} do not differ:} Expanding the 3-table ablation to \textbf{30 matched seeds} settles the architectural attribution cleanly:
+  \begin{itemize}[leftmargin=1.4em]
+    \item \textbf{LOO occlusion vs.\ gradient norms (statistically confirmed):} With pure \texttt{max}-pooling (\texttt{global\_max\_pool}), LOO occlusion solves $29/30$ ($0.1811 \pm 0.0348$) vs.\ $21/30$ ($0.1314 \pm 0.0873$) for gradient norms (paired $p_{\text{ttest}}=0.0093$, Wilcoxon $p=0.044$, Fisher $p=0.012$). At \texttt{max\_attn}, LOO occlusion solves $29/30$ ($0.1810 \pm 0.0354$) vs.\ $22/30$ ($0.1378 \pm 0.0839$, $p_{\text{ttest}}=0.0062$, Wilcoxon $p=0.017$, Fisher $p=0.026$).
+    \item \textbf{No readout or aggregation effect ($p > 0.30$):} Pure \texttt{max} ($29/30$, $0.1811$) and composite \texttt{max\_attn} ($29/30$, $0.1810$) are statistically indistinguishable ($p_{\text{ttest}}=0.991$, Fisher $p=1.0$), as are \texttt{aggr='add'} ($29/30$, $0.1811$) and \texttt{aggr='mean'} ($30/30$, $0.1875$, $p_{\text{ttest}}=0.326$). We therefore drop any unsupported mechanism claim favoring \texttt{add} over \texttt{mean} or pure \texttt{max} over \texttt{max\_attn}.
+  \end{itemize}
   \item \textbf{Trained GNN is strictly necessary:} Both the univariate extractor ($0/10$: $0.0025$ / $-0.0033$) and untrained \RelSQGNN{} + LOO occlusion ($0/10$: $0.0010$ / $0.0009$) sit at chance on both parity depths, confirming that the extractor cannot solve multi-hop co-reference without the trained GNN representations.
   \item \textbf{Existing neurosymbolic baselines and Entmax vs.\ Softmax:} \RelSQTrf{}-Entmax ($0.0743$) and \RelSQTrf{}-Softmax ($0.0752$) are statistically indistinguishable ($p_{\text{ttest}}=0.977$). $\partial$ILP solves $1/10$ seeds ($0.0191$) and Google NLM (arity $\le 2$) stalls near chance ($-0.0028$).
 \end{enumerate}
 
 % ----------------------------------------------------------------------------
-\section{Experiment 2: Variable-Cardinality \texttt{COUNT} and \texttt{COUNT}-Unsolvable Continuous \texttt{AVG}}
+\section{Experiment 2: Variable-Cardinality \texttt{COUNT} and 2$\times$2 XOR Conditional \texttt{AVG} (With Extractor Controls)}
 \label{sec:exp-agg}
 
 \paragraph{Setup.}
-To evaluate conditional aggregates without conflating \texttt{COUNT} and \texttt{AVG} or handicapping Wordification, we run two 10-seed benchmarks ($N=1{,}200$, $25\%$ positives, ceiling $0.1875$): (1)~\texttt{agg\_var\_count}, where total orders vary $M_i \sim \mathrm{Uniform}\{4,\dots,12\}$ and positives have $\ge 3$ \texttt{wire} $\wedge$ \texttt{flagged} orders; and (2)~\texttt{agg\_true\_avg} (\texttt{COUNT}-unsolvable continuous \texttt{AVG}), where total orders vary $8$--$13$, \emph{every} account has exactly $5$ \texttt{wire} $\wedge$ \texttt{flagged} orders (forcing all \texttt{COUNT} rules to score $0.000$), overall account means are balanced at $400.0$, individual order values overlap between classes, and only the continuous conditional average $\mathrm{AVG}(\texttt{amount\_num} \mid \texttt{wire}, \texttt{flagged}) \ge 400$ separates positives.
+To test conditional aggregates without conflating \texttt{COUNT} and \texttt{AVG} and without leaving an unconditional \texttt{MAX(amount)} shortcut for RELAGGS, we run two 10-seed benchmarks ($N=1{,}200$, $25\%$ positives, ceiling $0.1875$) together with explicit \textbf{univariate} and \textbf{untrained} extractor controls: (1)~\texttt{agg\_var\_count}, where total orders vary $M_i \sim \mathrm{Uniform}\{5,\dots,15\}$ and positives have $\ge 3$ \texttt{wire} $\wedge$ \texttt{flagged} orders; and (2)~\texttt{agg\_xor\_true\_avg} (2$\times$2 XOR-balanced conditional \texttt{AVG}), where every account has $21$--$25$ orders comprising \emph{exactly 5} orders in each of the four cells $(\texttt{wire},\texttt{flagged})$, $(\texttt{wire},\texttt{clear})$, $(\texttt{card},\texttt{flagged})$, $(\texttt{card},\texttt{clear})$ plus $1$--$5$ $(\texttt{ach},\texttt{clear})$ filler orders; positives place high amounts ($\sim 500$) on the diagonal cells and low ($\sim 300$) on the off-diagonal cells, whereas negatives invert the 2$\times$2 matrix. Thus all counts, unconditional \texttt{RELAGGS} (\texttt{AVG}/\texttt{MAX}/\texttt{MIN}/\texttt{SUM}), and 1-condition averages ($\mathrm{AVG}(\cdot \mid \texttt{wire}) = \mathrm{AVG}(\cdot \mid \texttt{flagged}) = 400$) are matched across classes; only the 2-condition average $\mathrm{AVG}(\texttt{amount\_num} \mid \texttt{wire}, \texttt{flagged}) \ge 400$ separates positives.
 
 \begin{table}[htbp]
 \centering
-\caption{Experiment 2: Variable-cardinality conditional \texttt{COUNT} vs.\ \texttt{COUNT}-unsolvable continuous conditional \texttt{AVG} across 10 seeds (Test WRAcc, Mean $\pm$ Sample SD, ceiling $0.1875$). Count-preserving Wordification solves \texttt{COUNT} but collapses on true continuous \texttt{AVG} ($0.0050$); unconditional RELAGGS fails filtered \texttt{COUNT} ($0.0028$); \RelSQGNN{}-Hybrid and Cond-Agg solve both.}
+\caption{Experiment 2: Variable-cardinality conditional \texttt{COUNT} vs.\ 2$\times$2 XOR-balanced conditional \texttt{AVG} across 10 seeds (Test WRAcc, Mean $\pm$ Sample SD, ceiling $0.1875$), including univariate and untrained extractor controls. Both Wordification and RELAGGS now fail the 2$\times$2 XOR \texttt{AVG} task completely, while the untrained-extractor control proves that the aggregate extractor---not the trained categorical GNN---drives continuous conditional-\texttt{AVG} recovery.}
 \label{tab:exp2-agg}
 \small
 \begin{adjustbox}{max width=\textwidth}
 \begin{tabular}{@{}llcc@{}}
 \toprule
-\textbf{Category} & \textbf{Method} & \textbf{Var.-Card.\ COUNT} & \textbf{COUNT-Unsolvable Cont.\ AVG}\\
+\textbf{Category} & \textbf{Method} & \textbf{Var.-Card.\ COUNT} & \textbf{2$\times$2 XOR True Cont.\ AVG}\\
 \midrule
-\multirow{4}{*}{\rotatebox[origin=c]{90}{\scriptsize\textbf{Hard Rules}}}
-& Wordification ($n{=}2$, TF) $\to$ Official DSSD & $\mathbf{0.1875 \pm 0.0000}$ & $0.0050 \pm 0.0091$ \\
-& RELAGGS (Unconditional) & $0.0028 \pm 0.0175$ & $0.1833 \pm 0.0025$ \\
+\multirow{6}{*}{\rotatebox[origin=c]{90}{\scriptsize\textbf{Hard Rules}}}
+& Wordification ($n{=}2$, TF) $\to$ Official DSSD & $\mathbf{0.1875 \pm 0.0000}$ & $-0.0029 \pm 0.0134$ \\
+& RELAGGS (Unconditional) & $-0.0012 \pm 0.0148$ & $-0.0039 \pm 0.0090$ \\
 & Cond-Agg (Vens/Blockeel) $\to$ Official DSSD & $\mathbf{0.1875 \pm 0.0000}$ & $\mathbf{0.1875 \pm 0.0000}$ \\
-& \textbf{\RelSQGNN{}-Hybrid (Hard Prolog)} & $\mathbf{0.1875 \pm 0.0000}$ & $\mathbf{0.1872 \pm 0.0010}$ \\
+& Univariate Extractor Only & $0.1532 \pm 0.0729$ & $0.0016 \pm 0.0090$ \\
+& \textbf{Untrained GNN + Aggregate Extractor} & $\mathbf{0.1875 \pm 0.0000}$ & $\mathbf{0.1875 \pm 0.0000}$ \\
+& \RelSQGNN{}-Hybrid (Hard Prolog) & $\mathbf{0.1875 \pm 0.0000}$ & $\mathbf{0.1875 \pm 0.0000}$ \\
 \midrule
-\multirow{2}{*}{\rotatebox[origin=c]{90}{\scriptsize\textbf{BB Ref.}}}
-& \RelSQGNN{}-Hybrid (Soft Network, Categorical) & $0.1867 \pm 0.0015$ & $0.0180 \pm 0.0167$ \\
-& Official PyG R-GCN (Categorical) & $0.1775 \pm 0.0082$ & $0.0091 \pm 0.0104$ \\
+\rotatebox[origin=c]{90}{\scriptsize\textbf{BB}}
+& \RelSQGNN{}-Hybrid (Soft Network, Categorical) & $0.1872 \pm 0.0005$ & $-0.0009 \pm 0.0082$ \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
 \end{table}
 
 \paragraph{Findings (Table~\ref{tab:exp2-agg}).}
-Count-preserving Wordification ($n=2$ TF) solves \texttt{agg\_var\_count} ($0.1875$) but collapses on \texttt{agg\_true\_avg} ($0.0050 \pm 0.0091$) because no count predicate separates the classes. Conversely, unconditional RELAGGS fails filtered \texttt{COUNT} ($0.0028$) while exploiting \texttt{MAX(amount\_num)} on \texttt{agg\_true\_avg} ($0.1833$). \RelSQGNN{}-Hybrid solves both tasks at ceiling ($0.1875$ and $0.1872$), emitting verbatim \texttt{aggregate\_all(count, (has\_orders(X, O1), orders\_channel(O1, wire), orders\_status(O1, flagged)), C), C >= 3} and \texttt{findall(V, (has\_orders(X, O1), orders\_channel(O1, wire), orders\_amount\_num(O1, V)), L), avg\_list(L, Avg), Avg >= 401.31}. Note the instructive gap on \texttt{agg\_true\_avg} between hard extraction ($0.1872$) and the categorical-token soft GNN ($0.0180$): because raw continuous scalars are evaluated directly by the quantitative conditional-aggregate extractor rather than tokenized as categorical symbols, the categorical encoder alone sees balanced counts while the hybrid extractor recovers the continuous threshold cleanly.
+On the 2$\times$2 XOR benchmark, both count-preserving Wordification ($-0.0029$) and unconditional RELAGGS ($-0.0039$) now collapse completely to chance, while the hybrid extractor emits the exact 2-condition Prolog rule \texttt{findall(V, (has\_orders(X, O1), orders\_status(O1, flagged), orders\_channel(O1, wire), orders\_amount\_num(O1, V)), L), avg\_list(L, Avg), Avg >= 370.09} ($0.1875$). Crucially, however, the \textbf{untrained-extractor ablation reveals what is actually solving the task}: because raw continuous scalars (\texttt{amount\_num}) are not encoded inside the categorical token graph, the trained categorical soft GNN sits at chance ($-0.0009$), whereas an \emph{untrained} GNN coupled with the same aggregate extractor scores $0.1875 \pm 0.0000$ on both benchmarks. The continuous conditional-\texttt{AVG} recovery is therefore driven entirely by the symbolic aggregate extractor's threshold scan (functionally equivalent to the \texttt{Cond-Agg} baseline), not by neural training.
 
 % ----------------------------------------------------------------------------
 \section{Experiment 3: Label Noise and Probabilistic SD Sample-Complexity Parity}
 \label{sec:exp-noise}
 
 \paragraph{Setup.}
-On a 3-table $d=2$ schema, Experiment~3a sweeps symmetric label flip noise $\eta \in \{0\%, 5\%, 15\%, 25\%\}$ plus a strictly probabilistic risk cohort ($P(Y{=}1 \mid S^*) = 0.45$ vs.\ $0.10$ background, theoretical WRAcc ceiling $0.0656$) at $N=1{,}500$ (10 seeds). Experiment~3b sweeps $N \in \{500, 1{,}500, 5{,}000, 10{,}000\}$ (5 seeds) on the $45\%$ vs.\ $10\%$ probabilistic cohort, evaluating \RelSQGNN{} directly alongside \texttt{Cross2} $\to$ DSSD, Official SSD++ under both absolute gain (\texttt{alpha\_gain=0.0}) and normalized gain (\texttt{alpha\_gain=1.0}) with explicit \texttt{min\_support}, and Official Popper~5.0 given a matched $60$~s timeout (\texttt{max\_train\_examples=600}).
+On a 3-table $d=2$ schema, Experiment~3a sweeps symmetric label flip noise $\eta \in \{0\%, 5\%, 15\%, 25\%\}$ plus a strictly probabilistic risk cohort ($P(Y{=}1 \mid S^*) = 0.45$ vs.\ $0.10$ background, theoretical WRAcc ceiling $0.0656$) at $N=1{,}500$ (10 seeds), now including \textbf{univariate} and \textbf{untrained} extractor controls. Experiment~3b sweeps $N \in \{500, 1{,}500, 5{,}000, 10{,}000\}$ (5 seeds) on the $45\%$ vs.\ $10\%$ probabilistic cohort, evaluating \RelSQGNN{} directly alongside \texttt{Cross2} $\to$ DSSD, Official SSD++ under both absolute gain (\texttt{alpha\_gain=0.0}) and normalized gain (\texttt{alpha\_gain=1.0}) with explicit \texttt{min\_support}, and Official Popper~5.0 given a matched $60$~s timeout (\texttt{max\_train\_examples=600}).
 
 \begin{table}[htbp]
 \centering
-\caption{Experiment 3a (Top): 2-hop label noise sweep and probabilistic cohort ($45\%$ vs.\ $10\%$) at $N=1{,}500$ (10 seeds; Popper~60s on 5 seeds, Mean $\pm$ Sample SD). Experiment 3b (Bottom): Probabilistic cohort ($45\%$ vs.\ $10\%$, ceiling $0.0656$) across $N \in \{500, 1{,}500, 5{,}000, 10{,}000\}$ (5 seeds) at full baseline parity.}
+\caption{Experiment 3a (Top): 2-hop label noise sweep and probabilistic cohort ($45\%$ vs.\ $10\%$) at $N=1{,}500$ (10 seeds; Popper~60s on 5 seeds, Mean $\pm$ Sample SD) with univariate and untrained controls. Experiment 3b (Bottom): Probabilistic cohort ($45\%$ vs.\ $10\%$, ceiling $0.0656$) across $N \in \{500, 1{,}500, 5{,}000, 10{,}000\}$ (5 seeds) at full baseline parity.}
 \label{tab:exp3-noise}
 \footnotesize
 \begin{adjustbox}{max width=\textwidth}
@@ -649,6 +665,8 @@ Official Metagol (Hard, 12s) & $0.1878 \pm 0.0000$ & $0.0000 \pm 0.0000$ & $0.00
 Cross2 $\to$ Official DSSD & $0.1878 \pm 0.0000$ & $\mathbf{0.1687 \pm 0.0069}$ & $\mathbf{0.1286 \pm 0.0076}$ & $\mathbf{0.0929 \pm 0.0117}$ & $0.0646 \pm 0.0084$ \\
 Cross2 $\to$ Official SSD++ (\texttt{alpha\_gain=0.0}) & $0.1875 \pm 0.0000$ & $0.1671 \pm 0.0109$ & $0.1153 \pm 0.0168$ & $0.0839 \pm 0.0199$ & $0.0609 \pm 0.0100$ \\
 Official Popper 5.0 (\texttt{--noisy}, $60$~s) & $0.1875 \pm 0.0000$ & $0.1608 \pm 0.0104$ & $0.1263 \pm 0.0128$ & $0.0894 \pm 0.0240$ & $\mathbf{0.0667 \pm 0.0060}$ \\
+Univariate Extractor Only (No GNN) & $0.0040 \pm 0.0093$ & $-0.0018 \pm 0.0083$ & $-0.0035 \pm 0.0081$ & $-0.0032 \pm 0.0085$ & $0.0014 \pm 0.0054$ \\
+Untrained \RelSQGNN{} + LOO Occlusion & $0.0553 \pm 0.0913$ & $0.0360 \pm 0.0735$ & $0.0232 \pm 0.0541$ & $0.0278 \pm 0.0514$ & $0.0190 \pm 0.0346$ \\
 \RelSQTrf{} (Hard Prolog) & $0.1698 \pm 0.0568$ & $0.1687 \pm 0.0069$ & $0.1156 \pm 0.0421$ & $0.0495 \pm 0.0472$ & $0.0434 \pm 0.0354$ \\
 \textbf{\RelSQGNN{} (Hard Prolog)} & $0.1875 \pm 0.0000$ & $0.1674 \pm 0.0112$ & $0.1262 \pm 0.0084$ & $0.0921 \pm 0.0144$ & $0.0635 \pm 0.0124$ \\
 \midrule
@@ -767,8 +785,8 @@ Carcinog. & 329 & $.001{\pm}.034$ & $-.009{\pm}.037$ & $-.027{\pm}.051$ & $.006{
 IMDb Top & 166 & $.000{\pm}.000$ & $.068{\pm}.046$ & $.076{\pm}.025$ & $.100{\pm}.043$ & $.084{\pm}.021$ & $.100{\pm}.043$ & $\mathbf{.113{\pm}.027}$ & $.053{\pm}.022$ & $.097{\pm}.026$ & $.108$ & $.134$ \\
 \midrule
 F1 Drivers \tiny(cust.) & 857 & $.126{\pm}.004$ & $.107{\pm}.028$ & $.126{\pm}.004$ & $.124{\pm}.007$ & $.109{\pm}.017$ & $\mathbf{.130{\pm}.011}$ & $.124{\pm}.006$ & $.030{\pm}.017$ & --- & $.127$ & $.131$ \\
-F1 DNF \tiny(cust. CV) & 4000 & $.017{\pm}.006$ & $.011{\pm}.011$ & $.024{\pm}.004$ & $.024{\pm}.005$ & $\mathbf{.036{\pm}.015}$ & $.024{\pm}.005$ & --- & $.025{\pm}.015$ & --- & $.054$ & $.056$ \\
-\emph{F1 DNF Temp.} & 1049 & $-.019$ & --- & $\mathbf{.024}$ & $.023$ & $.008$ & --- & --- & --- & --- & --- & $.032$ \\
+F1 DNF \tiny(CV NumLit) & 4000 & $.037{\pm}.005$ & $.011{\pm}.011^*$ & $.037{\pm}.005$ & $.029{\pm}.005^\dagger$ & $\mathbf{.044{\pm}.008^\dagger}$ & $.024{\pm}.005$ & --- & $.025{\pm}.015$ & --- & $.054$ & $.056$ \\
+\emph{F1 DNF Temp.} & 1049 & $.020$ & --- & $.020$ & $.026^\dagger$ & $\mathbf{.029^\dagger}$ & --- & --- & --- & --- & --- & $.032$ \\
 \midrule
 Breast Ca. & 569 & $.155{\pm}.028$ & $.151{\pm}.013$ & $.156{\pm}.032$ & $.150{\pm}.005$ & $\mathbf{.189{\pm}.020}$ & --- & --- & $.124{\pm}.030$ & --- & $.195$ & $.198$ \\
 TicTacToe & 958 & $.027{\pm}.026$ & $.057{\pm}.039$ & $.070{\pm}.025$ & $.070{\pm}.019$ & $\mathbf{.181{\pm}.013}$ & --- & --- & $.082{\pm}.033$ & --- & $.212$ & $.213$ \\
@@ -776,6 +794,8 @@ Mushroom & 8124 & $.182{\pm}.027$ & $.160{\pm}.033$ & $.184{\pm}.021$ & $.182{\p
 \bottomrule
 \end{tabular}
 \end{adjustbox}
+\vspace{2pt}
+\footnotesize{\emph{Note:} $^\dagger$Numeric-literal parity runs (\texttt{Cond-Agg}$\to$DSSD and \texttt{Cond-Agg}$\to$SSD++ with \texttt{alpha\_gain=0.0}); without numeric literals, \RelSQGNN{} scored $.017{\pm}.006$ (CV) and $-.019$ (temporal). $^*$Untrained score from existential-only run.}
 \end{table}
 
 \begin{figure}[htbp]
@@ -787,7 +807,7 @@ Mushroom & 8124 & $.182{\pm}.027$ & $.160{\pm}.033$ & $.184{\pm}.021$ & $.182{\p
 
 \begin{table}[htbp]
 \centering
-\caption{Audit of representative Fold-0 validation-pruned hard Prolog rules extracted by \RelSQGNN{} (numeric-only \texttt{AVG} guard active), alongside 5-fold mean soft-to-hard fidelity.}
+\caption{Audit of representative Fold-0 validation-pruned hard Prolog rules extracted by \RelSQGNN{} (numeric-only \texttt{AVG} guard and honest 1-to-1 numeric literal rendering active), alongside 5-fold mean soft-to-hard fidelity.}
 \label{tab:exp9-rules}
 \scriptsize
 \setlength{\tabcolsep}{4pt}
@@ -795,14 +815,14 @@ Mushroom & 8124 & $.182{\pm}.027$ & $.160{\pm}.033$ & $.184{\pm}.021$ & $.182{\p
 \toprule
 \textbf{Dataset} & \textbf{Fid.} & \textbf{Extracted Hard Prolog Rule (\RelSQGNN{} Pruned, Fold 0)}\\
 \midrule
-Trains & .50 & \texttt{subgroup\_1(X) :- has\_cars(X, C1), cars\_roof(C1, flat).} \emph{(Val-abstains on low-support folds)} \\
+Trains & .50 & \texttt{subgroup\_1(X) :- false.} \emph{(Validation-pruned abstention across $N=20$ folds; 4 test trains/fold)} \\
 Zendo2-10\% & .69 & \texttt{subgroup\_1(X) :- aggregate\_all(count, (has\_pieces(X, P1), pieces\_orientation(P1, lhs)), C), C >= 2.} \\
 Mutag-42 & .63 & \texttt{subgroup\_1(X) :- aggregate\_all(count, (has\_bonds(X, B1), bonds\_bond\_type(B1, 7)), C), C >= 21.} \\
 Mutag-188 & .90 & \texttt{subgroup\_1(X) :- has\_molecule(X, M1), molecule\_ind1(M1, 1).} \emph{(Tautological carbon stripped)} \\
 Carcinog. & .49 & \texttt{subgroup\_1(X) :- has\_atom(X, A1), atom\_element(A1, n).} \emph{(Categorical \texttt{atomtype} AVG blocked)} \\
 IMDb Top & .66 & \texttt{subgroup\_1(X) :- false.} \emph{(Abstains on folds with non-positive validation gain)} \\
 F1 Drivers & .89 & \texttt{subgroup\_1(X) :- has\_entries(X, E1), entries\_grid\_zone(E1, p4\_10).} \\
-F1 DNF (CV) & .58 & \texttt{subgroup\_1(X) :- has\_races(X, R1), races\_era(R1, e1990s), has\_entries(X, E1), entries\_grid\_zone(E1, back).} \\
+F1 DNF (CV) & .58 & \texttt{subgroup\_1(X) :- has\_ctor\_standings(X, C1), ctor\_standings\_ctor\_rank\_tier(C1, back), ctor\_standings\_ctor\_points(C1, V), V =< 5.00.} \emph{(1-to-1 numeric literal)} \\
 Breast Ca. & .86 & \texttt{subgroup\_1(X) :- has\_cells(X, C1), cells\_worst\_area(C1, q3).} \emph{(Pruned from 4 redundant literals to 1)} \\
 Tic-Tac-Toe & .55 & \texttt{subgroup\_1(X) :- has\_boards(X, B1), boards\_pos\_4(B1, x).} \\
 Mushroom & .87 & \texttt{subgroup\_1(X) :- has\_mushrooms(X, M1), mushrooms\_odor(M1, f).} \\
@@ -812,9 +832,9 @@ Mushroom & .87 & \texttt{subgroup\_1(X) :- has\_mushrooms(X, M1), mushrooms\_odo
 
 \paragraph{Interpretation of Experiment 5 (Tables~\ref{tab:exp4-9-real}--\ref{tab:exp9-rules} and Fig.~\ref{fig:real-relbench}).}
 \begin{enumerate}[leftmargin=1.6em]
-  \item \textbf{Validation pruning and quantitative-only \texttt{AVG} guards yield domain-valid clauses:} Every extracted clause in Table~\ref{tab:exp9-rules} is compact and semantically valid---\texttt{Mutag-42} extracts aromatic bond counts ($+0.054$), \texttt{Mutag-188} strips the tautological carbon literal to emit \texttt{molecule\_ind1(M1, 1)} ($0.146$, fidelity $0.90$), \texttt{Carcinogenesis} blocks categorical \texttt{atomtype} averaging ($+0.001$), \texttt{Breast Cancer} prunes four redundant size attributes down to \texttt{worst\_area=q3} ($0.155$, fidelity $0.86$), and \texttt{F1 DNF} blocks single-row fake averaging to emit a genuine 2-table rule (\texttt{races\_era=e1990s, grid\_zone=back}).
-  \item \textbf{Extractor-only ablations reveal a clear low-hop boundary:} While trained \RelSQGNN{} outperforms the univariate extractor on \texttt{Mutag-42} ($0.054$ vs.\ $0.049$), \texttt{Mutag-188} ($0.146$ vs.\ $0.135$), and \texttt{Carcinogenesis} ($0.001$ vs.\ $-0.027$), the univariate extractor ties or beats \RelSQGNN{} on \texttt{F1 Drivers} ($0.126$), \texttt{F1 DNF} ($0.024$ vs.\ $0.017$, and $+0.024$ vs.\ $-0.019$ on the post-2007 temporal split where \texttt{ctor\_nat=british} drifts), \texttt{IMDb Top}, and all three single-table datasets.
-  \item \textbf{Classical symbolic baselines lead standard low-hop and single-table data:} Across these eleven standard datasets, \texttt{RELAGGS} leads \texttt{Trains}, \texttt{Zendo2}, and \texttt{F1 Drivers}; \texttt{Popper 5.0} leads \texttt{Mutag-42} and \texttt{IMDb Top}; \texttt{Syflow} edges out \texttt{Mutag-188}; \texttt{$\partial$ILP} leads \texttt{Carcinogenesis}; and \texttt{Official SSD++} (with \texttt{alpha\_gain=0.0}) leads \texttt{F1 DNF} ($0.036$) and all three single-table datasets ($0.189$, $0.181$, $0.250$) while running orders of magnitude faster on CPU.
+  \item \textbf{Validation pruning and honest 1-to-1 numeric literals yield domain-valid clauses:} Every extracted clause in Table~\ref{tab:exp9-rules} is compact and semantically valid---\texttt{Mutag-42} extracts aromatic bond counts ($+0.054$), \texttt{Mutag-188} strips the tautological carbon literal to emit \texttt{molecule\_ind1(M1, 1)} ($0.146$, fidelity $0.90$), \texttt{Carcinogenesis} blocks categorical \texttt{atomtype} averaging ($+0.001$), \texttt{Breast Cancer} prunes four redundant size attributes down to \texttt{worst\_area=q3} ($0.155$, fidelity $0.86$), and \texttt{F1 DNF} renders its 1-to-1 constructor-points split honestly as a Prolog numeric literal (\texttt{V =< 5.00} on CV, restoring WRAcc from $0.017 \to 0.037$; \texttt{V =< 0.00} on post-2007 temporal, restoring $-0.019 \to +0.020$).
+  \item \textbf{Extractor-only ablations reveal that trained GNNs add little on low-hop real tasks:} \RelSQGNN{} is the top hard-rule method on \textbf{0 of 12 rows}, and a simple univariate extractor ties or beats it on 10 of 12 rows---including identical scores on \texttt{F1 Drivers} ($0.126$) and \texttt{F1 DNF} ($0.037$ CV, $0.020$ temporal), while \texttt{Mutag-188} trained equals untrained ($0.146$) and \texttt{Mutag-42} ($0.054 \pm 0.029$ vs.\ $0.049 \pm 0.100$) is within sampling noise.
+  \item \textbf{Classical symbolic baselines lead standard low-hop and single-table data:} Across these eleven standard datasets, \texttt{RELAGGS} leads \texttt{Trains}, \texttt{Zendo2}, and \texttt{F1 Drivers}; \texttt{Popper 5.0} leads \texttt{Mutag-42} and \texttt{IMDb Top}; \texttt{Syflow} edges out \texttt{Mutag-188}; \texttt{$\partial$ILP} leads \texttt{Carcinogenesis}; and \texttt{Official SSD++} (\texttt{alpha\_gain=0.0}, using \texttt{Cond-Agg} numeric splits on \texttt{F1 DNF}) leads \texttt{F1 DNF} ($0.044$ CV / $0.029$ temporal) and all three single-table datasets ($0.189$, $0.181$, $0.250$) while running orders of magnitude faster on CPU.
 \end{enumerate}
 
 % ----------------------------------------------------------------------------
@@ -858,37 +878,37 @@ We measure true isolated-subprocess OS peak resident set size (\texttt{ru\_maxrs
 
 \begin{table}[htbp]
 \centering
-\caption{Experiment 7 (High-$C$ \& 4-Way Isolated-Subprocess OS Peak RSS Audit): Uncontended CPU wall-clock time and POSIX \texttt{ru\_maxrss} comparing \texttt{Cross3} $\to$ DSSD against \RelSQGNN{} (\texttt{add}, pure \texttt{max}) on 3-table parity ($N=800$, $C \in \{2, 8, 16, 24\}$) and 4-table parity ($N=1{,}200$, $C \in \{0, 2\}$).}
+\caption{Experiment 7 (High-$C$ \& 4-Way Scaling Audit): Left: uncapped sparse WRAcc-filtered \texttt{Cross3}/\texttt{Cross4}$\to$DSSD (5--10 seeds). Right: isolated-subprocess OS peak RSS (\texttt{ru\_maxrss}) and uncontended CPU wall-clock time for clique \RelSQGNN{} (seed~42).}
 \label{tab:exp7-b2-scaling}
 \scriptsize
-\setlength{\tabcolsep}{4pt}
+\setlength{\tabcolsep}{3.5pt}
 \begin{adjustbox}{max width=\textwidth}
-\begin{tabular}{@{}ll|cccc|cccc@{}}
+\begin{tabular}{@{}ll|ccc|cccc@{}}
 \toprule
- & & \multicolumn{4}{c|}{\textbf{Cross3 $\to$ Official DSSD}} & \multicolumn{4}{c}{\textbf{\RelSQGNN{} (\texttt{add}, pure \texttt{max})}} \\
-\cmidrule(lr){3-6}\cmidrule(lr){7-10}
-\textbf{Schema} & \textbf{$C$} & \textbf{Features} & \textbf{Time (s)} & \textbf{RSS (MB)} & \textbf{WRAcc} & \textbf{Vocab} & \textbf{Time (s)} & \textbf{RSS (MB)} & \textbf{WRAcc} \\
+ & & \multicolumn{3}{c|}{\textbf{Uncapped \texttt{Cross3}/\texttt{Cross4} $\to$ DSSD}} & \multicolumn{4}{c}{\textbf{Clique \RelSQGNN{} (\texttt{add}, pure \texttt{max})}} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-9}
+\textbf{Schema} & \textbf{$C$} & \textbf{Raw Features} & \textbf{Time (s)} & \textbf{WRAcc} & \textbf{Vocab} & \textbf{Time (s)} & \textbf{RSS (MB)} & \textbf{WRAcc} \\
 \midrule
-\multirow{4}{*}{3-Table Parity ($N{=}800$)}
-  & 2  & $5{,}728$ & $1.94$ & $468.9$ & $.1637$ & $46$ & $12.44$ & $694.7$ & $.1637$ \\
-  & 8  & $12{,}763$ (cap) & $3.59$ & $587.2$ & $.0152$ & $118$ & $37.17$ & $1{,}199.5$ & $.0017$ \\
-  & 16 & $13{,}138$ (cap) & $10.27$ & $590.6$ & $-.0003$ & $214$ & $95.12$ & $2{,}274.8$ & $.0030$ \\
-  & 24 & $12{,}800$ (cap) & $26.71$ & $596.8$ & $-.0059$ & $310$ & $163.41$ & $3{,}481.3$ & $-.0270$ \\
+\multirow{4}{*}{3-Table Parity}
+  & 2  & $4{,}422$ (\texttt{Cross3}) & $0.25$ & $\mathbf{.1875}$ & $46$ & $12.44$ & $694.7$ & $.1637$ \\
+  & 8  & $84{,}654$ (\texttt{Cross3}) & $3.23$ & $\mathbf{.1875}$ & $118$ & $37.17$ & $1{,}199.5$ & $.0017$ \\
+  & 16 & $523{,}150$ (\texttt{Cross3}) & $28.83$ & $\mathbf{.1875}$ & $214$ & $95.12$ & $2{,}274.8$ & $.0030$ \\
+  & 24 & \emph{capped at $12.8$k} & $26.71$ & $-.0059$ & $310$ & $163.41$ & $3{,}481.3$ & $-.0270$ \\
 \midrule
-\multirow{2}{*}{4-Table Parity ($N{=}1{,}200$)}
-  & 0  & $903$ & $2.32$ & $422.5$ & $.0153$ & $26$ & $15.82$ & $669.8$ & $.1721^*$ \\
-  & 2  & $12{,}137$ (cap) & $2.81$ & $679.5$ & $.0250$ & $58$ & $51.62$ & $1{,}195.4$ & $.0192$ \\
+\multirow{2}{*}{4-Table Parity}
+  & 0  & $1{,}997$ (\texttt{Cross4}) & $0.32$ & $\mathbf{.1875}$ & $26$ & $15.82$ & $669.8$ & $.1500^*$ \\
+  & 2  & $47{,}745$ (\texttt{Cross4}) & $1.55$ & $\mathbf{.1875}$ & $58$ & $51.62$ & $1{,}195.4$ & $.0192$ \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
 \vspace{2pt}
-\footnotesize{\emph{Note:} On 4-table parity at $C=0$, the single-split probe reports soft WRAcc ($0.1721^*$; 10-seed stratified hard extraction is $0.1500 \pm 0.0791$, $8/10$ solved, Table~\ref{tab:exp1-7-coref3}). At $C \ge 8$, both \texttt{Cross3} (feature-budget truncation) and clique-based \RelSQGNN{} ($O(MC^2)$ RSS and wide-row signal dilution) break down.}
+\footnotesize{\emph{Note:} $^*$10-seed hard WRAcc ($8/10$ solved). Removing the artificial $\sim 13$k feature cap allows sparse WRAcc-filtered \texttt{Cross3}/\texttt{Cross4} to solve every parity task at $0.1875 \pm 0.0000$. Replacing cliques with our sparse $O(M)$ Row-Entity \RelSQGNN{} cuts 3-table $C=24$ runtime $7.3\times$ ($163.4 \to 22.4$~s) and solves 4-table $C=0$ softly ($0.1875$, $14.6$~s), yet still hits an SGD parity-memorization barrier at $C \ge 8$ (and 4-table $C=2$: $-0.0077$ soft).}
 \end{table}
 
 \begin{figure}[htbp]
   \centering
   \includegraphics[width=\textwidth]{figures/fig_c2_high_c_crossover_and_aggregates.pdf}
-  \caption{Experiments 2 \& 7: (a--b)~Isolated-subprocess peak OS RSS and CPU wall-clock time on 3-table parity as distractor width $C$ grows ($2 \to 24$). (c)~Experiment~2 (10 seeds): variable-cardinality filtered \texttt{COUNT} vs.\ \texttt{COUNT}-unsolvable continuous conditional \texttt{AVG}.}
+  \caption{Experiments 2 \& 7: (a--b)~Isolated-subprocess peak OS RSS and CPU wall-clock time on 3-table parity as distractor width $C$ grows ($2 \to 24$). (c)~Legacy aggregate comparison superseded by the 2$\times$2 XOR-balanced conditional \texttt{AVG} benchmark and untrained/univariate controls in Table~\ref{tab:exp2-agg}.}
   \label{fig:exp7-b2-agg}
 \end{figure}
 
@@ -946,7 +966,7 @@ Classical subgroup discovery algorithms assume flat attribute-value tables in wh
   Published alongside Langohr et al.'s Contrasting Subgroup Discovery in the landmark 2013 \emph{Computer Journal} special issue, the \textbf{SDM-Toolkit} contrasted two ways to lift subgroup discovery onto Semantic Web (OWL/RDF) ontologies: \textbf{SDM-SEGS} (an efficient, specialized top-down hierarchy learner supporting up to four ontologies) and \textbf{SDM-Aleph} (a full ILP engine based on Aleph that supports arbitrary multi-relational OWL predicates and logical variables, at the cost of much heavier discrete search).
 
   \item \textbf{Hedwig (Vavpeti\v{c} et al., 2013)~\cite{vavpetic2013hedwig}:}
-  \textbf{Hedwig} unified the strengths of SDM-SEGS and SDM-Aleph into a clean, general-purpose semantic subgroup discovery engine operating directly over RDF triples (\texttt{rdflib}) and \texttt{rdfs:subClassOf} hierarchies. Hedwig performs top-down heuristic beam search starting from ontology root concepts, specializing rules by descending \texttt{is\_a} hierarchies or conjoining additional ontology concepts while scoring candidates by WRAcc, lift, or $\chi^2$ with built-in Holm--Bonferroni or Benjamini--Hochberg FDR pruning. Importantly, Hedwig still models each example primarily through unary ontological class memberships (or flattened relations), which explains both its clean speed on ontology intersections and its inability to bind multi-hop existential variables or count-based partner aggregates (as seen in Experiment~8, Section~\ref{sec:exp-segs}).
+  \textbf{Hedwig} unified the strengths of SDM-SEGS and SDM-Aleph into a clean, general-purpose semantic subgroup discovery engine operating directly over RDF triples (\texttt{rdflib}) and \texttt{rdfs:subClassOf} hierarchies. Hedwig performs top-down heuristic beam search starting from ontology root concepts, specializing rules by descending \texttt{is\_a} hierarchies or conjoining additional ontology concepts while scoring candidates by WRAcc, lift, or $\chi^2$ with built-in Holm--Bonferroni or Benjamini--Hochberg FDR pruning. Importantly, Hedwig still models each example primarily through unary ontological class memberships (or flattened relations), which explains both its clean speed on ontology intersections and its inability to bind multi-hop existential variables or count-based partner aggregates (as seen in Experiment~4, Section~\ref{sec:exp-segs}).
 
   \item \textbf{NetSDM --- Semantic Data Mining with Network Analysis (Kralj, Robnik-\v{S}ikonja, \& Lavra\v{c}, \emph{JMLR}, 2019)~\cite{kralj2019netsdm}:}
   As biomedical ontologies expanded to tens of thousands of redundant, deeply tangled terms, beam search in Hedwig and SEGS became increasingly bogged down by near-duplicate ancestors and weakly informative hubs. \textbf{NetSDM} addressed this bottleneck by introducing a network-theoretic \emph{ontology reduction} step prior to rule induction: representing the ontology and entity-annotation graph as a heterogeneous information network, computing personalized PageRank / network centrality scores, and pruning redundant ontological terms while preserving rule quality. Subsequent work in the same lineage moved toward \emph{heterogeneous network embeddings} and \textbf{PropStar}~\cite{lavrac2020propositionalization}---directly motivating the neurosymbolic unification investigated in this monograph.
@@ -969,7 +989,7 @@ Classical subgroup discovery algorithms assume flat attribute-value tables in wh
 \textbf{Contrasting SD}~\cite{langohr2013csd} (2013) & Multi-condition expression + GO/KEGG ontologies & Contrast-defined subgroup rules across conditions & Multi-step set-theoretic contrasts + SEGS / SD rule induction & Relies on underlying SD engine's representation (flat ontology)\\
 \textbf{Hedwig}~\cite{vavpetic2013hedwig} (2013) & Arbitrary RDF/OWL \texttt{subClassOf} hierarchies & Conjunctive semantic rules (unary RDF classes) & Top-down beam search (WRAcc/lift) + Fisher/FDR pruning & Cannot bind multi-hop co-reference variables or count aggregates\\
 \textbf{NetSDM}~\cite{kralj2019netsdm} (2019) & Redundant large ontologies + entity networks & Compact semantic rules over pruned ontology & Network-analysis ontology reduction + Hedwig/SD learner & Still emits unary ontology rules; no causal-edge bindings\\
-\textbf{\RelSQGNN{} on GO-CAMs} (This Work) & \textbf{3-table causal GO-CAMs} + GO/Reactome & \textbf{Variable-bound 2-hop Prolog} + \texttt{COUNT}/\texttt{AVG} & Sparse \texttt{RGCNConv} + causal occlusion + WRAcc/MDL & Bound by current GO-CAM genome coverage ($\sim$23\% of GO genes)\\
+\textbf{\RelSQGNN{} on GO-CAMs} (This Work) & \textbf{3-table causal GO-CAMs} + GO/Reactome & \textbf{Variable-bound 2-hop Prolog} + \texttt{COUNT}/\texttt{AVG} & Sparse \texttt{RGCNConv} + LOO occlusion + WRAcc/MDL & Bound by current GO-CAM genome coverage ($\sim$23\% of GO genes)\\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
@@ -1012,12 +1032,19 @@ Standard Gene Ontology annotations (\texttt{goa\_human.gaf}) associate each gene
 \end{itemize}
 
 \paragraph{Mapping Production GO-CAMs to a 3-Table Relational Schema.}
-Notice that GO-CAMs exhibit the entity co-reference and conditional-aggregate structure studied throughout Chapters~\ref{ch:intro}--\ref{ch:experiments}. A single gene $X$ participates in multiple GO-CAM activity instances $A_1, A_2, \dots$, each carrying its own compartment, enablement type, causal role, incoming/outgoing causal degree, and directed causal edges $E_1, E_2, \dots$ to partner activities. We serialize all 1,520 human GO-CAMs into a strictly leak-free 3-table relational database (zero target expression values ever appear on causal partners):
+Notice that GO-CAMs exhibit the entity co-reference and conditional-aggregate structure studied throughout Chapters~\ref{ch:intro}--\ref{ch:experiments}. A single gene $X$ participates in multiple GO-CAM activity instances $A_1, A_2, \dots$, each carrying its own compartment, enablement type, causal role, incoming/outgoing causal degree, and directed causal edges $E_1, E_2, \dots$ to partner activities. We serialize all 1,520 human GO-CAMs into a strictly leak-free 3-table relational database (zero target expression values ever appear on causal partners; Figure~\ref{fig:gocam-end-to-end}):
 \begin{enumerate}[leftmargin=1.6em]
   \item \textbf{\texttt{genes}} (\texttt{gene\_id}, \texttt{gene\_symbol}, binary DE target \texttt{y});
   \item \textbf{\texttt{gocam\_activities}} (FK $\to$ \texttt{genes}): \texttt{enablement} (\texttt{gene\_product} vs.\ \texttt{protein\_complex}), \texttt{mf\_slim}, \texttt{bp\_slim}, \texttt{cc\_slim} (mapped cleanly via \texttt{go-basic.obo} ancestry), \texttt{causal\_role} (\texttt{upstream\_activator}, \texttt{upstream\_inhibitor}, \texttt{downstream\_activated}, \texttt{causal\_hub}, etc.), plus numeric \texttt{n\_out\_edges} and \texttt{n\_in\_edges};
   \item \textbf{\texttt{gocam\_causal\_edges}} (FK $\to$ \texttt{gocam\_activities}): \texttt{direction} (\texttt{outgoing\_to\_target} vs.\ \texttt{incoming\_from\_reg}), \texttt{relation} (\texttt{direct\_pos\_reg}, \texttt{direct\_neg\_reg}, \texttt{provides\_input}, etc.), and the causal partner's purely ontological \texttt{partner\_mf}, \texttt{partner\_bp}, and \texttt{partner\_cc}.
 \end{enumerate}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig_diag2_real_gocam_end_to_end.pdf}
+  \caption{End-to-end visual pipeline on real human GO-CAM causal activity models: Noctua causal graphs (\texttt{ALL-up} multi-subunit \texttt{protein\_complex} hubs such as \texttt{CD79A/B}, \texttt{PSMA6/C5}, \texttt{NFYA/C}, and \texttt{NUP50/88/133} vs.\ \texttt{AML-up} monomeric plasma-membrane regulators such as \texttt{TGFB1} and \texttt{CCL5}) are serialized into a strictly leak-free 3-table relational schema and mined into executable Prolog hypotheses.}
+  \label{fig:gocam-end-to-end}
+\end{figure}
 
 % ----------------------------------------------------------------------------
 \section{Experiment 8: Real-World Evaluation on Subramanian et al.\ (2005) P53 and Leukemia}
@@ -1025,50 +1052,50 @@ Notice that GO-CAMs exhibit the entity co-reference and conditional-aggregate st
 
 We evaluate our framework on two canonical public human gene expression benchmarks directly from the original GSEA paper by Subramanian et al.\ (\emph{PNAS}, 2005)~\cite{subramanian2005gsea}, downloaded verbatim from the Broad Institute archive:
 \begin{itemize}[leftmargin=1.6em]
-  \item \textbf{\texttt{P53} (NCI-60 Cancer Cell Lines, $n=50$ samples: $17$ p53 WT vs.\ $33$ p53 Mutant; $10{,}100$ genes):} A notoriously subtle transcriptional contrast where classic single-gene testing struggles, yet six core top-ranked genes (\texttt{CDKN1A}, \texttt{BAX}, \texttt{MDM2}, \texttt{DDB2}, \texttt{STAT6}, \texttt{FDXR}) appear directly inside our 1,520 production human GO-CAM models ($1{,}556$ overlapping GO-CAM genes; top-10\% WT-up SNR binary target = $156$ positives).
-  \item \textbf{\texttt{Leukemia} (Acute Myeloid vs.\ Acute Lymphoblastic Leukemia, $n=48$ patients: $24$ AML vs.\ $24$ ALL; $10{,}056$ genes)~\cite{golub1999leukemia,subramanian2005gsea}:} A rich dual-lineage contrast yielding two distinct biological targets over $1{,}551$ GO-CAM-covered genes: \textbf{\texttt{leukemia\_aml}} ($p < 0.05$ AML-up, $352$ positives = $22.7\%$) and \textbf{\texttt{leukemia\_all}} ($p < 0.05$ ALL-up, $457$ positives = $29.5\%$).
+  \item \textbf{\texttt{P53} (NCI-60 Cancer Cell Lines, $n=50$ samples: $17$ p53 WT vs.\ $33$ p53 Mutant; $10{,}100$ genes):} A subtle transcriptional contrast where classic single-gene testing struggles, yet six core top-ranked genes (\texttt{CDKN1A}, \texttt{BAX}, \texttt{MDM2}, \texttt{DDB2}, \texttt{STAT6}, \texttt{FDXR}) appear directly inside our 1,520 production human GO-CAM models ($1{,}556$ overlapping GO-CAM genes; top-10\% WT-up SNR binary target = $156$ positives).
+  \item \textbf{\texttt{Leukemia} (Acute Myeloid vs.\ Acute Lymphoblastic Leukemia, $n=48$ patients: $24$ AML vs.\ $24$ ALL; $10{,}056$ genes)~\cite{golub1999leukemia,subramanian2005gsea}:} A dual-lineage contrast yielding two biological targets over $1{,}551$ GO-CAM-covered genes: \textbf{\texttt{leukemia\_aml}} ($p < 0.05$ AML-up, $352$ positives = $22.7\%$) and \textbf{\texttt{leukemia\_all}} ($p < 0.05$ ALL-up, $457$ positives = $29.5\%$). Because \texttt{P53} uses a top-10\% SNR cutoff whereas the primary \texttt{Leukemia} contrasts use $p < 0.05$, we also report a uniform top-10\% SNR sensitivity audit across all three contrasts in Section~\ref{sec:gocam-audit}.
 \end{itemize}
 
-\subsection{Part A: Exact Reproduction of Subramanian et al.\ (2005) Table 2 GSEA}
-Before comparing against subgroup discovery or GO-CAMs, we first validate our vectorized weighted-KS GSEA implementation ($p=1$, $1{,}000$ permutations) on the full $10{,}100$-gene \texttt{P53} dataset using the original PNAS~2005 \texttt{c2.symbols.gmt} collection ($522$ curated pathways). Table~\ref{tab:exp11-parta} confirms that our GSEA baseline reproduces \textbf{all six of six} pathways highlighted in Subramanian et al.\ (2005) Table~2 verbatim---five WT-enriched (\texttt{hsp27Pathway}, \texttt{p53Pathway}, \texttt{P53\_UP}, \texttt{p53hypoxiaPathway}, \texttt{radiation\_sensitivity}) and one mutant-enriched (\texttt{rasPathway})---and shows the top enriched gene sets under current Reactome ($2{,}874$ sets) and GO-CAM gene sets.
+\subsection{Part A: Benchmarking GSEA Under Both Phenotype-Label and Gene-Set Permutations}
+Before comparing against subgroup discovery or GO-CAMs, we validate our weighted-KS GSEA baseline ($p=1$) on the full $10{,}100$-gene \texttt{P53} dataset using the original PNAS~2005 \texttt{c2.symbols.gmt} collection ($522$ curated pathways; $308$ passing size $15$--$500$). Crucially, Subramanian et al.~\cite{subramanian2005gsea} computed significance via \textbf{phenotype-label permutation} (re-ranking genes under shuffled WT/MUT sample labels to preserve gene--gene correlations), whereas fast preranked GSEA uses \textbf{gene-set permutation} (which yields different nominal FDR values). Running true phenotype-label permutation ($500$ shuffles) recovers all six pathways highlighted in Subramanian et al.\ (2005) Table~2---five WT-enriched (\texttt{hsp27Pathway} $\mathrm{NES}=2.22$, $\mathrm{FDR}=0.004$; \texttt{p53hypoxiaPathway} $2.16$, $0.006$; \texttt{p53Pathway} $2.09$, $0.008$; \texttt{P53\_UP} $1.95$, $0.023$; \texttt{radiation\_sensitivity} $1.87$, $0.066$) and mutant-enriched \texttt{rasPathway} ($-1.94$, $0.119$)---with FDR magnitudes closely aligned with the original publication (minor numerical differences reflect permutation Monte Carlo variance and exact symbol mapping). Table~\ref{tab:exp11-parta} summarizes full-genome GSEA across C2, Reactome, and GO-CAM gene sets (note that \texttt{Proteasome\_Degradation} already appears among the flat C2 \texttt{ALL-up} hits).
 
 \begin{table}[htbp]
 \centering
-\caption{Experiment 8 (Part A): Full-genome preranked GSEA ($p=1$, 1,000 permutations) on Subramanian et al.\ (PNAS 2005) \texttt{P53} and \texttt{Leukemia}. On \texttt{P53} + C2 (2005), our GSEA baseline reproduces all six pathways reported in Subramanian et al.\ (2005) Table~2 verbatim.}
+\caption{Experiment 8 (Part A): Full-genome weighted-KS GSEA ($p=1$) on Subramanian et al.\ (PNAS 2005) \texttt{P53} and \texttt{Leukemia}. The \texttt{P53}+C2 rows report true phenotype-label permutation ($500$ shuffles, matching the Subramanian et al.\ protocol); Reactome, GO-CAM, and \texttt{Leukemia} rows report preranked gene-set permutation ($1{,}000$ permutations, BH-FDR).}
 \label{tab:exp11-parta}
 \scriptsize
 \setlength{\tabcolsep}{4pt}
 \begin{adjustbox}{max width=\textwidth}
-\begin{tabular}{@{}llccc@{}}
+\begin{tabular}{@{}llcc@{}}
 \toprule
-\textbf{Expression Contrast} & \textbf{Knowledge Library} & \textbf{Top Enriched Gene Sets (NES, BH-FDR)} & \textbf{Subramanian (2005) Match?}\\
+\textbf{Expression Contrast} & \textbf{Knowledge Library} & \textbf{Top Enriched Gene Sets (NES, FDR)} & \textbf{Biological / Reference Summary}\\
 \midrule
 \multirow{4}{*}{\shortstack[l]{\textbf{P53 WT vs.\ MUT}\\($N=10{,}100$ genes)}}
-  & C2 (2005, WT-up) & \texttt{hsp27Pathway} (2.20, .081), \texttt{p53Pathway} (2.18, .081), \texttt{P53\_UP} (2.16, .081), \texttt{p53hypoxia} (2.09, .081), \texttt{radiation\_sens.} (1.88, .081) & \textbf{5/5 WT Table 2 exact}\\
-  & C2 (2005, MUT-up) & \texttt{UPREG\_BY\_HOXA9} ($-$2.23, .081), \texttt{rasPathway} ($-$2.14, .081), \texttt{NFKB\_REDUCED} ($-$1.96, .138) & \textbf{1/1 MUT Table 2 exact}\\
-  & Reactome (Current) & \texttt{Selenocysteine\_synthesis} (2.09), \texttt{Amine\_ligand\_receptors} (2.07), \texttt{Response\_to\_starvation} (2.07) & Broader modern library\\
-  & Human GO-CAMs & \texttt{incoming\_from\_reg\_\_indirect\_pos\_reg} (1.90), \texttt{gpcr\_signaling\_IN\_plasma\_membrane} (1.90), \texttt{signaling\_receptor\_IN\_PM} (1.84) & Novel causal-role view\\
+  & C2 (2005, WT-up, pheno-perm) & \texttt{hsp27Pathway} (2.22, .004), \texttt{p53hypoxia} (2.16, .006), \texttt{p53Pathway} (2.09, .008), \texttt{P53\_UP} (1.95, .023), \texttt{radiation\_sens.} (1.87, .066) & Recovers 5/5 WT Table 2 sets\\
+  & C2 (2005, MUT-up, pheno-perm) & \texttt{rasPathway} ($-$1.94, .119), \texttt{ngfPathway} ($-$1.83, .207), \texttt{UPREG\_BY\_HOXA9} ($-$1.75, .329) & Recovers MUT \texttt{rasPathway}\\
+  & Reactome (Current, gene-perm) & \texttt{Selenocysteine\_synthesis} (2.09), \texttt{Amine\_ligand\_receptors} (2.07), \texttt{Response\_to\_starvation} (2.07) & Broader modern library\\
+  & Human GO-CAMs (gene-perm) & \texttt{incoming\_from\_reg\_\_indirect\_pos\_reg} (1.90), \texttt{gpcr\_signaling\_IN\_plasma\_membrane} (1.90), \texttt{signaling\_receptor\_IN\_PM} (1.84) & Causal-role activity view\\
 \midrule
 \multirow{3}{*}{\shortstack[l]{\textbf{Leukemia AML-up}\\($N=10{,}056$ genes)}}
-  & C2 (2005) & \texttt{Tryptophan\_metabolism} (2.27, .049), \texttt{bcl2family} (2.12, .047), \texttt{dcPathway} (2.09, .056), \texttt{cytokinePathway} (2.07), \texttt{inflamPathway} (2.05) & Myeloid innate/cytokine\\
-  & Reactome (Current) & \texttt{Selenocysteine\_synthesis} (2.77, .039), \texttt{Peptide\_chain\_elongation} (2.77), \texttt{EIF2AK4\_GCN2\_response} (2.76) & Ribosomal/translational\\
-  & Human GO-CAMs & \texttt{oxidoreductase\_IN\_ER} (2.20, .106), \texttt{incoming\_\_indirect\_pos\_reg} (2.14), \texttt{transferase\_IN\_golgi} (1.84) & ER/Golgi oxidative burst\\
+  & C2 (2005, gene-perm) & \texttt{Tryptophan\_metabolism} (2.27, .049), \texttt{bcl2family} (2.12, .047), \texttt{dcPathway} (2.09, .056), \texttt{cytokinePathway} (2.07), \texttt{inflamPathway} (2.05) & Myeloid innate/cytokine\\
+  & Reactome (Current, gene-perm) & \texttt{Selenocysteine\_synthesis} (2.77, .039), \texttt{Peptide\_chain\_elongation} (2.77), \texttt{EIF2AK4\_GCN2\_response} (2.76) & Ribosomal/translational\\
+  & Human GO-CAMs (gene-perm) & \texttt{oxidoreductase\_IN\_ER} (2.20, .106), \texttt{incoming\_\_indirect\_pos\_reg} (2.14), \texttt{transferase\_IN\_golgi} (1.84) & ER/Golgi oxidative burst\\
 \midrule
 \multirow{3}{*}{\shortstack[l]{\textbf{Leukemia ALL-up}\\($N=10{,}056$ genes)}}
-  & C2 (2005) & \texttt{mRNA\_splicing} (2.13, .033), \texttt{mRNA\_processing} (2.00, .033), \texttt{Proteasome\_Degradation} (1.96), \texttt{CR\_REPAIR} (1.94) & Lymphoblast proliferation\\
-  & Reactome (Current) & \texttt{Processing\_of\_Capped\_Pre-mRNA} (2.51, .017), \texttt{mRNA\_Splicing} (2.36), \texttt{M\_Phase} (2.32), \texttt{Mitotic\_Anaphase} (2.18) & Nuclear splicing/mitosis\\
-  & Human GO-CAMs & \texttt{protein\_metabolism\_IN\_nucleus} (2.20, .088), \texttt{outgoing\_\_provides\_input} (2.16), \texttt{MODEL:Ornithine\_decarboxylase} (1.97) & Nuclear input chains\\
+  & C2 (2005, gene-perm) & \texttt{mRNA\_splicing} (2.13, .033), \texttt{mRNA\_processing} (2.00, .033), \texttt{Proteasome\_Degradation} (1.96), \texttt{CR\_REPAIR} (1.94) & Splicing \& proteasome\\
+  & Reactome (Current, gene-perm) & \texttt{Processing\_of\_Capped\_Pre-mRNA} (2.51, .017), \texttt{mRNA\_Splicing} (2.36), \texttt{M\_Phase} (2.32), \texttt{Mitotic\_Anaphase} (2.18) & Nuclear splicing/mitosis\\
+  & Human GO-CAMs (gene-perm) & \texttt{protein\_metabolism\_IN\_nucleus} (2.20, .088), \texttt{outgoing\_\_provides\_input} (2.16), \texttt{MODEL:Ornithine\_decarboxylase} (1.97) & Nuclear input chains\\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
 \end{table}
 
-\subsection{Part B: Strictly Out-of-Sample 5-Fold CV --- Standard GO vs.\ Structured GO-CAMs}
-To compare \textbf{Standard GO + Reactome + C2} against \textbf{Structured GO-CAMs} and \textbf{Combined GO + GO-CAMs} on the \emph{exact same genes and folds}, we run 5-fold stratified cross-validation across the GO-CAM-covered gene cohorts ($N=1{,}556$ for \texttt{P53}; $N=1{,}551$ for \texttt{Leukemia}). Every method---GSEA, SEGS, Official Hedwig~0.3.1 (properly rooted across all semantic namespaces with \texttt{leaves=True}), \texttt{Cross2} $\to$ DSSD, \texttt{Cross2} $\to$ SSD++, and \RelSQGNN{}---selects its rule(s) strictly on the 4 training folds and is evaluated strictly out-of-sample on the held-out 20\% of unseen genes (Table~\ref{tab:exp11-partb} and Figure~\ref{fig:real-gocam-gsea}a).
+\subsection{Part B: Stratified 5-Fold CV --- Standard GO vs.\ Structured GO-CAMs}
+To compare \textbf{Standard GO + Reactome + C2} against \textbf{Structured GO-CAMs} and \textbf{Combined GO + GO-CAMs} on the \emph{exact same genes and folds}, we first run 5-fold stratified cross-validation across the GO-CAM-covered gene cohorts ($N=1{,}556$ for \texttt{P53}; $N=1{,}551$ for \texttt{Leukemia}). Every method---GSEA, SEGS, Official Hedwig~0.3.1 (rooted across all semantic namespaces with \texttt{leaves=True}), \texttt{Cross2} $\to$ DSSD, \texttt{Cross2} $\to$ SSD++, and \RelSQGNN{}---selects its rule(s) strictly on the 4 training folds and is evaluated strictly out-of-sample on the held-out 20\% of unseen genes (Table~\ref{tab:exp11-partb} and Figure~\ref{fig:real-gocam-gsea}a). Notice immediately that \RelSQGNN{} is the top hard-rule method on \textbf{0 of 9 rows} in Table~\ref{tab:exp11-partb}; flat ontology-closed SEGS and Hedwig lead \texttt{ALL-up} ($0.0386$, \texttt{GO:0031981 nuclear lumen}), \texttt{Cross2} $\to$ DSSD leads \texttt{AML-up} ($0.0204$), and \texttt{P53 WT} shows high fold-to-fold variance ($0.0129 \pm 0.0130$, corresponding to roughly four extra true positives per fold).
 
 \begin{table}[htbp]
 \centering
-\caption{Experiment 8 (Part B): 5-Fold strictly out-of-sample gene-level Test WRAcc (Mean $\pm$ Sample SD, \texttt{ddof=1}) across identical GO-CAM-covered cohorts ($N=1{,}551$--$1{,}556$). Hard symbolic rules (left) are strictly separated from the \RelSQGNN{} soft black-box reference (right). Bold highlights the highest hard-rule score per row.}
+\caption{Experiment 8 (Part B): 5-Fold stratified strictly out-of-sample gene-level Test WRAcc (Mean $\pm$ Sample SD, \texttt{ddof=1}) across identical GO-CAM-covered cohorts ($N=1{,}551$--$1{,}556$). Hard symbolic rules (left) are strictly separated from the \RelSQGNN{} soft black-box reference (right). Bold highlights the highest hard-rule score per row.}
 \label{tab:exp11-partb}
 \scriptsize
 \setlength{\tabcolsep}{3.5pt}
@@ -1101,63 +1128,103 @@ To compare \textbf{Standard GO + Reactome + C2} against \textbf{Structured GO-CA
 \begin{figure}[htbp]
   \centering
   \includegraphics[width=\textwidth]{figures/fig8_real_gocam_vs_go_gsea.pdf}
-  \caption{Experiment 8: Real-world comparison on Subramanian et al.\ (2005) \texttt{P53} and \texttt{Leukemia} using 1,520 production human GO-CAMs, \texttt{go-basic.obo}, \texttt{goa\_human.gaf.gz}, MSigDB~C2, and Reactome. (a)~5-fold strictly held-out gene Test WRAcc across all six hard-rule methods plus the \RelSQGNN{} soft reference (black diamonds). Structured GO-CAMs substantially boost \texttt{P53 WT} ($0.0130$ Hedwig / $0.0129$ \RelSQGNN{}) and \texttt{AML-up} ($0.0204$ \texttt{Cross2}$\to$DSSD), whereas broad ontology-closed flat GO (\texttt{GO:0031981 nuclear lumen}) dominates raw WRAcc on \texttt{ALL-up} ($0.0386$ SEGS/Hedwig). (b)~Full-cohort Fisher exact enrichment ($-\log_{10} p$ and Odds Ratio) of the mechanistic causal-topology Prolog rules discovered by \RelSQGNN{}, led by ALL-up \texttt{protein\_complex} hubs with $\mathrm{avg}(\texttt{n\_out\_edges}) \ge 1$ ($\mathrm{OR}=3.02$, $p=1.59 \times 10^{-8}$) and P53-WT low-in-degree plasma-membrane initiators ($\mathrm{OR}=2.16$, $p=2.29 \times 10^{-5}$).}
+  \caption{Experiment 8: Real-world comparison on Subramanian et al.\ (2005) \texttt{P53} and \texttt{Leukemia} using 1,520 production human GO-CAMs, \texttt{go-basic.obo}, \texttt{goa\_human.gaf.gz}, MSigDB~C2, and Reactome. (a)~5-fold stratified gene-level Test WRAcc across hard-rule methods and the \RelSQGNN{} soft reference (black diamonds). (b)~Exploratory full-cohort in-sample Fisher exact enrichment of candidate GO-CAM Prolog rules (see Section~\ref{sec:gocam-audit} for model-grouped out-of-fold validation, search-corrected DFD permutation, and nuclear-lumen/annotation-density confounding controls).}
   \label{fig:real-gocam-gsea}
 \end{figure}
 
-\subsection{Did GO-CAMs + Relational SD Find Anything More Interesting Than Standard GSEA?}
-\label{sec:gocam-biology}
+\subsection{Part C: Rigorous Representation, Independence, Search-Correction, and Confounding Audit}
+\label{sec:gocam-audit}
 
-Yes---and equally importantly, the comparison reveals \emph{both} genuine mechanistic discoveries invisible to flat GSEA and clear domains where flat GO + SEGS/Hedwig or GSEA remain superior. Auditing the verbatim Prolog rules extracted by \RelSQGNN{} alongside the matched human genes on the full GO-CAM cohorts (Table~\ref{tab:exp11-rules} and Figure~\ref{fig:real-gocam-gsea}b) uncovers four concrete scientific takeaways:
+A critical methodological question in structured genomics is whether apparent GO-CAM enrichments reflect (i)~the \emph{neural architecture} versus the \emph{structured GO-CAM representation} itself, (ii)~in-sample post-selection inflation without multiple-testing correction, (iii)~gene--gene non-independence across co-expressed subunits of the same protein complex or GO-CAM model, or (iv)~confounding by broad nuclear localization (\texttt{GO:0031981}) or study/annotation density. To separate these factors cleanly, we run five targeted statistical audits on the exact 3-table GO-CAM schema (Table~\ref{tab:exp13-gocam-audit}):
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Separating Representation from Neural Architecture + Model-Grouped CV:} We add a conventional symbolic conditional-aggregate miner (\texttt{Cond-Agg} $\to$ DSSD) plus the \texttt{Univariate} and \texttt{Untrained Occ.} extractor ablations alongside \texttt{Cross2} $\to$ DSSD and \RelSQGNN{}, evaluated under both gene-stratified 5-fold CV and \textbf{model-grouped 5-fold CV} (partitioning genes by connected components of shared GO-CAM models so subunits of the same complex or curated pathway cannot leak across train and test folds).
+  \item \textbf{Pooled Out-of-Fold (OOF) Contingency Tests:} Rather than computing Fisher's exact test in-sample on the same cohort used for rule selection, we pool strictly out-of-fold test predictions across all 5 model-grouped folds into a single $2\times 2$ contingency table.
+  \item \textbf{Full-Pipeline DFD Search-Corrected Label Permutation ($B=200$):} Following Duivesteijn \& Knobbe~\cite{duivesteijn2011dfd}, we shuffle target labels $B=200$ times and re-run the entire 587-rule \texttt{Cond-Agg} search on every permutation to obtain a search-corrected permutation $p$-value.
+  \item \textbf{Uniform Top-10\% DE Target Sensitivity:} We re-run \texttt{Cond-Agg} and \texttt{Cross2} $\to$ DSSD under a uniform top-10\% SNR binary label across all three contrasts to test sensitivity to the $p < 0.05$ versus top-10\% cutoff.
+  \item \textbf{Nuclear-Lumen and Annotation-Density Confounding Controls:} For the exploratory \texttt{ALL-up} \texttt{protein\_complex} + $\mathrm{avg}(\texttt{n\_out\_edges}) \ge 1$ rule ($n=116$), we compute Mantel--Haenszel odds ratios stratified by \texttt{GO:0031981 (nuclear lumen)} ($n=418$, overlap $51$) and multivariable logistic regression adjusting simultaneously for \texttt{nuclear\_lumen} and three gene annotation-density covariates ($\log(1 + n_{\mathrm{GO}})$, $\log(1 + n_{\mathrm{activities}})$, $\log(1 + n_{\mathrm{edges}})$). We also audit the \texttt{P53 WT} $\mathrm{avg}(\texttt{n\_in\_edges}) \le 1.5$ threshold against flat \texttt{plasma\_membrane} localization.
+\end{enumerate}
 
 \begin{table}[htbp]
 \centering
-\caption{Verbatim GO-CAM causal-topology Prolog rules discovered by \RelSQGNN{} on real Subramanian et al.\ (2005) human expression contrasts, audited on the full GO-CAM cohort ($N=1{,}551$--$1{,}556$) with exact Fisher $p$-values, Odds Ratios, and top matched differentially expressed human genes.}
-\label{tab:exp11-rules}
+\caption{Experiment 8 (Part C): Rigorous GO-CAM representation vs.\ neural architecture audit across Stratified and Model-Grouped 5-Fold CV (Test WRAcc, Mean $\pm$ Sample SD), Pooled Out-of-Fold (OOF) Fisher tests, and Full-Pipeline DFD search-corrected permutation ($B=200$ over 587 \texttt{Cond-Agg} rules).}
+\label{tab:exp13-gocam-audit}
 \scriptsize
-\setlength{\tabcolsep}{3.5pt}
+\setlength{\tabcolsep}{3.0pt}
 \begin{adjustbox}{max width=\textwidth}
-\begin{tabular}{@{}lccccp{7.8cm}@{}}
+\begin{tabular}{@{}ll|ccccc|cc|c@{}}
 \toprule
-\textbf{Contrast} & \textbf{Cov.} & \textbf{Prec.\ vs.\ Base} & \textbf{OR} & \textbf{Fisher $p$} & \textbf{Extracted GO-CAM Prolog Rule \& Top Matched DE Human Genes}\\
+ & & \multicolumn{5}{c|}{\textbf{Hard Symbolic Rules (5-Fold Test WRAcc)}} & \multicolumn{2}{c|}{\textbf{Pooled OOF Fisher (2-sided)}} & \textbf{DFD ($B{=}200$)} \\
+\cmidrule(lr){3-7}\cmidrule(lr){8-9}\cmidrule(lr){10-10}
+\textbf{Contrast} & \textbf{CV Split} & \textbf{Cond-Agg$\to$DSSD} & \textbf{Cross2$\to$DSSD} & \textbf{Univariate} & \textbf{Untrained} & \textbf{\RelSQGNN{}} & \textbf{Cond-Agg OR ($p$)} & \textbf{Cross2 OR ($p$)} & \textbf{Cond-Agg $p_{\mathrm{perm}}$} \\
 \midrule
-\textbf{ALL-up} & $7.5\%$ ($116$) & $53.4\%$ vs.\ $29.5\%$ & $\mathbf{3.02}$ & $\mathbf{1.59 \times 10^{-8}}$ &
-  \texttt{findall(V, (has\_gocam\_activities(X,G1), enablement(G1,protein\_complex), n\_out\_edges(G1,V)), L), avg\_list(L,Avg), Avg >= 1.00.} \newline
-  \emph{Top genes:} \texttt{CD79B}, \texttt{CD79A} (BCR complex), \texttt{PSMA6}, \texttt{PSMC5} (26S proteasome), \texttt{NFYA}, \texttt{NFYC} (TF complex), \texttt{NUP50}, \texttt{NUP88}, \texttt{NUP133} (nuclear pore), \texttt{CUL4B}.\\
+\multirow{2}{*}{\textbf{P53 WT}}
+  & Stratified & $.0028\pm.0044$ & $\mathbf{.0086}\pm.0029$ & $.0067\pm.0029$ & $-.0059\pm.0114$ & $.0071\pm.0048$ & $1.22$ ($0.383$) & $1.58$ ($0.012$) & \multirow{2}{*}{$0.418$ (null)} \\
+  & \textbf{Model-Grp.} & $.0026\pm.0037$ & $\mathbf{.0144}\pm.0065$ & $.0016\pm.0111$ & $-.0031\pm.0043$ & $.0003\pm.0127$ & $1.21$ ($0.378$) & $\mathbf{2.13}$ ($\mathbf{3.3{\times}10^{-5}}$) & \\
 \midrule
-\textbf{P53 WT} & $22.1\%$ ($344$) & $16.3\%$ vs.\ $10.0\%$ & $\mathbf{2.16}$ & $\mathbf{2.29 \times 10^{-5}}$ &
-  \texttt{findall(V, (has\_gocam\_activities(X,G1), cc\_slim(G1,plasma\_membrane), n\_in\_edges(G1,V)), L), avg\_list(L,Avg), Avg <= 1.50.} \newline
-  \emph{Top genes:} \texttt{FAS} (CD95 p53 death receptor), \texttt{GRIN2D}, \texttt{IL27RA}, \texttt{TACR3}, \texttt{ADRA2A}, \texttt{HTR6}, \texttt{ITGAM}, \texttt{NCR3}, \texttt{INHA}.\\
+\multirow{2}{*}{\textbf{Leuk.\ AML}}
+  & Stratified & $.0079\pm.0042$ & $\mathbf{.0204}\pm.0082$ & $.0125\pm.0107$ & $.0096\pm.0118$ & $.0125\pm.0107$ & $1.39$ ($0.043$) & $1.75$ ($2.3{\times}10^{-5}$) & \multirow{2}{*}{$0.080$ (marg.)} \\
+  & \textbf{Model-Grp.} & $.0087\pm.0040$ & $\mathbf{.0205}\pm.0097$ & $.0072\pm.0113$ & $.0046\pm.0060$ & $.0047\pm.0062$ & $1.40$ ($0.035$) & $\mathbf{1.76}$ ($\mathbf{2.1{\times}10^{-5}}$) & \\
 \midrule
-\textbf{ALL-up} & $42.0\%$ ($652$) & $34.2\%$ vs.\ $29.5\%$ & $\mathbf{1.48}$ & $\mathbf{3.14 \times 10^{-4}}$ &
-  \texttt{has\_gocam\_activities(X,G1), causal\_role(G1,causal\_hub), has\_gocam\_causal\_edges(G1,E1), direction(E1,incoming\_from\_reg).} \newline
-  \emph{Top genes:} \texttt{CD19} (canonical B-ALL marker), \texttt{PSMA6}, \texttt{PRKCI}, \texttt{MAP3K7}, \texttt{CXCR4}, \texttt{CASP7}, \texttt{CREB1}, \texttt{USP10}, \texttt{NUP50}, \texttt{SOCS2}.\\
-\midrule
-\textbf{AML-up} & $8.4\%$ ($130$) & $30.8\%$ vs.\ $22.7\%$ & $\mathbf{1.58}$ & $\mathbf{1.64 \times 10^{-2}}$ &
-  \texttt{aggregate\_all(count, (has\_gocam\_activities(X,G1), causal\_role(G1,upstream\_activator)), C), C >= 2.} \newline
-  \emph{Top genes:} \texttt{TGFB1}, \texttt{SQSTM1} (p62), \texttt{ICAM3}, \texttt{CCL5}, \texttt{FDXR}, \texttt{GPR35}, \texttt{ADRA2C}, \texttt{ARL3}, \texttt{GPR161}.\\
+\multirow{2}{*}{\textbf{Leuk.\ ALL}}
+  & Stratified & $.0107\pm.0102$ & $.0055\pm.0072$ & $.0089\pm.0107$ & $\mathbf{.0140}\pm.0139$ & $.0059\pm.0112$ & $1.26$ ($0.055$) & $1.21$ ($0.196$) & \multirow{2}{*}{$\mathbf{0.0050}$} \\
+  & \textbf{Model-Grp.} & $\mathbf{.0114}\pm.0119$ & $.0022\pm.0073$ & $-.0025\pm.0065$ & $.0042\pm.0114$ & $.0096\pm.0166$ & $\mathbf{1.26}$ ($0.043$) & $1.07$ ($0.639$) & \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
 \end{table}
 
+\subsection{Biological Hypotheses, Confounding Audit, and What Actually Drives the Signal}
+\label{sec:gocam-biology}
+
+The controlled audit in Table~\ref{tab:exp13-gocam-audit} fundamentally sharpens our scientific interpretation of GO-CAM subgroup discovery and separates the \emph{representation contribution} from the \emph{neural architecture}:
+
 \begin{enumerate}[leftmargin=1.6em]
-  \item \textbf{Discovery 1 --- An AML vs.\ ALL Causal-Topology Inversion Invisible to Flat GSEA:}
-  While Subramanian et al.'s original C1 leukemia analysis flagged cytogenetic bands (\texttt{chr6q21}) and our functional GSEA flags broad pathway lists (\texttt{mRNA\_splicing} / \texttt{M\_Phase} in ALL vs.\ \texttt{cytokinePathway} / \texttt{Tryptophan\_metabolism} in AML), \textbf{GO-CAM relational SD reveals an architectural inversion in how AML and ALL genes sit inside causal activity networks}:
+  \item \textbf{The Biological Signal Comes From the Structured GO-CAM Representation---Not the Neural GNN:}
+  Under strict \textbf{model-grouped 5-fold CV}, fast symbolic baselines over our 3-table GO-CAM schema outperform \RelSQGNN{} on all three contrasts: \texttt{Cross2} $\to$ DSSD leads \texttt{P53 WT} ($0.0144$, pooled OOF $\mathrm{OR}=2.13$, 2-sided $p = 3.31 \times 10^{-5}$, selecting \texttt{partner\_cc=plasma\_membrane AND relation=direct\_pos\_reg} on 5/5 folds, whereas \RelSQGNN{} collapses to $0.0003$) and \texttt{Leukemia AML} ($0.0205$, pooled OOF $\mathrm{OR}=1.76$, $p = 2.07 \times 10^{-5}$, vs.\ $0.0047$ for \RelSQGNN{}), while \texttt{Cond-Agg} $\to$ DSSD leads \texttt{Leukemia ALL} ($0.0114$, pooled OOF $\mathrm{OR}=1.26$, 2-sided $p=0.043$, 1-sided $p=0.023$, vs.\ $0.0096$ for \RelSQGNN{}). Furthermore, on stratified CV, \texttt{Untrained Occ.} ($0.0140$) exceeds trained \RelSQGNN{} ($0.0059$) on \texttt{ALL}, and \texttt{Univariate} ($0.0125$) ties \RelSQGNN{} ($0.0125$) on \texttt{AML}. On real GO-CAMs, symbolic relational propositionalization (\texttt{Cross2} and \texttt{Cond-Agg} $\to$ DSSD) is strictly superior to the GNN.
+
+  \item \textbf{Search-Corrected Survival on \texttt{ALL-up} vs.\ Null on \texttt{P53} \texttt{Cond-Agg}:}
+  Under full-pipeline DFD label permutation ($B=200$ over all 587 \texttt{Cond-Agg} rules), \texttt{Leukemia ALL} achieves a search-corrected permutation $p = 0.0050$ (\texttt{COUNT(causal\_hub) >= 1}: observed in-sample WRAcc $0.0197$ vs.\ null 95th percentile $0.0137$, max $0.0168$). By contrast, \texttt{Leukemia AML} is borderline ($p_{\mathrm{perm}} = 0.080$) and \texttt{P53 WT} \texttt{Cond-Agg} is null ($p_{\mathrm{perm}} = 0.418$). Under a uniform top-10\% SNR target across all three contrasts, \texttt{Cross2} $\to$ DSSD retains positive out-of-sample WRAcc (\texttt{P53} $0.0081 \pm 0.0031$, \texttt{AML} $0.0099 \pm 0.0066$, \texttt{ALL} $0.0035 \pm 0.0036$), whereas \texttt{Cond-Agg} weakens when \texttt{AML}/\texttt{ALL} prevalence drops from $23$--$30\%$ to $10\%$ ($-0.0032$ and $0.0024$).
+
+  \item \textbf{Candidate Biological Hypotheses and Confounding Controls (Table~\ref{tab:exp11-rules}):}
+  Because full-cohort Fisher $p$-values are post-selection in-sample summaries over correlated gene sets, we report the extracted GO-CAM rules strictly as \textbf{biological hypotheses requiring independent cohort validation}:
   \begin{itemize}[leftmargin=1.4em]
-    \item \textbf{ALL-upregulated genes} are strongly enriched for \textbf{multi-subunit \texttt{protein\_complex} hubs} that \emph{both} receive incoming regulation and exert outgoing causal activity ($\mathrm{avg}(\texttt{n\_out\_edges}) \ge 1.0$: $\mathbf{\mathrm{OR}=3.02}$, $\mathbf{p=1.59 \times 10^{-8}}$, $53.4\%$ precision vs.\ $29.5\%$ baseline)---unifying the B-cell receptor complex (\texttt{CD79A}, \texttt{CD79B}), the 26S proteasome (\texttt{PSMA6}, \texttt{PSMC5}), the NF-Y transcription complex (\texttt{NFYA}, \texttt{NFYC}), and the nuclear pore complex (\texttt{NUP50}, \texttt{NUP88}, \texttt{NUP133}) under a single mechanistic predicate.
-    \item \textbf{AML-upregulated genes}, by contrast, sit at the \textbf{upstream, monomeric, signal-initiating boundary} of plasma-membrane and secretory cascades---\texttt{Cross2} $\to$ DSSD reaches the highest AML test WRAcc across \emph{all} representations ($\mathbf{0.0204}$ on \texttt{partner\_cc = plasma\_membrane}), while \RelSQGNN{} extracts repeated \texttt{upstream\_activator} ($\ge 2$ models, $\mathrm{OR}=1.58$, $p=0.016$: \texttt{TGFB1}, \texttt{SQSTM1}, \texttt{ICAM3}, \texttt{CCL5}) and monomeric zero-in-degree initiators (\texttt{enablement = gene\_product}, $\mathrm{avg}(\texttt{n\_in\_edges}) \le 0$).
+    \item \textbf{\texttt{ALL-up} multi-subunit \texttt{protein\_complex} outgoing-degree hypothesis:} The rule \texttt{enablement = protein\_complex} with $\mathrm{avg}(\texttt{n\_out\_edges}) \ge 1.0$ ($n=116$ genes, $53.4\%$ vs.\ $29.5\%$ precision, unadjusted $\mathrm{OR}=3.02$, $p=1.48 \times 10^{-8}$) explicitly requires \emph{outgoing} causal degree (it does not require incoming regulation), grouping B-cell receptor (\texttt{CD79A/B}), 26S proteasome (\texttt{PSMA6/C5}, also surfaced by flat C2 \texttt{Proteasome\_Degradation}), NF-Y (\texttt{NFYA/C}), and nuclear pore (\texttt{NUP50/88/133}) subunits. Crucially, this association is \emph{not} a proxy for flat \texttt{GO:0031981 (nuclear lumen)} nor for gene study/annotation bias: Mantel--Haenszel stratification by \texttt{nuclear\_lumen} gives $\mathrm{MH\ OR}=2.72$ ($z=5.07$, $p=3.91 \times 10^{-7}$; holding both outside nuclear lumen at $\mathrm{OR}=2.36$, $p=0.0011$ and inside at $\mathrm{OR}=3.24$, $p=1.23 \times 10^{-4}$), and multivariable logistic regression adjusting simultaneously for \texttt{nuclear\_lumen} and all three annotation-density covariates ($\log(1{+}n_{\mathrm{GO}})$, $\log(1{+}n_{\mathrm{act}})$, $\log(1{+}n_{\mathrm{edge}})$) retains $\mathbf{\mathrm{OR}_{\mathrm{adj}}=2.36}$ (95\% CI $[1.54, 3.63]$, $p=8.31 \times 10^{-5}$).
+    \item \textbf{\texttt{P53 WT} plasma-membrane threshold audit:} Although \RelSQGNN{} extracts \texttt{cc\_slim = plasma\_membrane} with $\mathrm{avg}(\texttt{n\_in\_edges}) \le 1.5$ ($\mathrm{OR}=2.16$, 2-sided $p=3.87 \times 10^{-5}$), auditing the baseline distribution shows that mean in-degree across plasma-membrane activities is only $0.793$, so $344/367$ ($93.7\%$) of plasma-membrane GO-CAM genes satisfy $\mathrm{avg}(\texttt{n\_in\_edges}) \le 1.5$ and flat \texttt{plasma\_membrane} alone already scores $\mathrm{OR}=1.96$ ($p=3.08 \times 10^{-4}$). The degree bound therefore adds only a minor filter beyond flat plasma-membrane localization; the stronger out-of-sample GO-CAM signal on \texttt{P53} is \texttt{Cross2}'s 2-hop edge rule (\texttt{partner\_cc=plasma\_membrane AND relation=direct\_pos\_reg}, model-grouped OOF $\mathrm{OR}=2.13$, $p=3.31 \times 10^{-5}$).
+    \item \textbf{Flat GO dominance on broad shifts and 23.2\% GO-CAM coverage:} On \texttt{ALL-up}, flat ontology-closed \textbf{SEGS} and \textbf{Official Hedwig} still achieve the highest raw out-of-sample WRAcc overall ($0.0386 \pm 0.0091$ on \texttt{GO:0031981 nuclear lumen}), and across all $6{,}687$--$6{,}712$ GO-annotated genes on the microarrays (full-genome audit), production human GO-CAMs currently cover only \textbf{23.2\%} of GO-annotated genes ($15.4\%$ of all $10{,}100$ probes). Flat GSEA/SEGS/Hedwig and relational GO-CAM SD (\texttt{Cross2}/\texttt{Cond-Agg} $\to$ DSSD) are therefore complementary: flat methods deliver genome-wide recall, while GO-CAM schemas add causal-edge and complex-enablement context where curated models exist.
   \end{itemize}
-
-  \item \textbf{Discovery 2 --- Structured GO-CAMs Outperform Standard GO+Reactome on Subtle \texttt{P53 WT}:}
-  On \texttt{P53}, switching from flat \texttt{Standard GO + Reactome + C2} to \texttt{Structured GO-CAMs} boosts out-of-sample test WRAcc across \emph{every} semantic/neural SD method: SEGS ($0.0033 \to 0.0096$), Official Hedwig ($0.0055 \to 0.0130$), and \RelSQGNN{} ($0.0014 \to 0.0129$). Beyond the small core p53 transcriptional regulon flagged by GSEA (\texttt{p53Pathway}), GO-CAM SD uncovers a broad cohort of \textbf{low-in-degree plasma-membrane receptors and initiators} ($\mathrm{avg}(\texttt{n\_in\_edges}) \le 1.5$: $\mathrm{OR}=2.16$, $p=2.29 \times 10^{-5}$, including the canonical p53 death receptor \texttt{FAS} alongside \texttt{IL27RA}, \texttt{ADRA2A}, \texttt{ITGAM}, and \texttt{NCR3}).
-
-  \item \textbf{Strength of Flat GO + SEGS / Official Hedwig on Broad Compartmental Shifts:}
-  On \texttt{Leukemia ALL}, flat ontology-closed \textbf{SEGS (2008)} and \textbf{Official Hedwig 0.3.1} achieve the single highest held-out test WRAcc overall ($\mathbf{0.0386 \pm 0.0091}$) by identifying \texttt{GO:0031981 (nuclear lumen)}---far ahead of every GO-CAM-only hard rule ($0.0120$--$0.0196$). Similarly, on \texttt{P53}, flat GSEA remains uniquely capable of isolating tiny 15--40 gene canonical regulons (\texttt{p53Pathway}, \texttt{hsp27Pathway}) whose tiny coverage makes them invisible to global WRAcc maximizers. Notably, \RelSQGNN{}'s soft black-box AUROC increases monotonically when combining Standard GO and GO-CAMs (\texttt{AML}: $0.577 \to 0.589 \to \mathbf{0.605}$; \texttt{ALL}: $0.610 \to 0.619 \to \mathbf{0.629}$), showing that the two knowledge sources carry complementary signal---even though distilling a single combined hard Prolog rule still loses part of that soft gain ($0.0332 \to 0.0127$).
-
-  \item \textbf{Part C Full-Genome Audit --- The 23.2\% GO-CAM Coverage Bottleneck:}
-  When evaluated across all $6{,}687$--$6{,}712$ GO-annotated human genes on the microarrays (Part~C), only \textbf{23.2\% of GO-annotated genes} ($15.4\%$ of all $10{,}100$ probe symbols) currently appear in production human GO-CAMs. Consequently, on the full genome, adding GO-CAMs does not yet improve overall WRAcc over standard \texttt{goa\_human} + Reactome (SEGS achieves $0.0338$ on \texttt{GO:0031981 nuclear lumen} for ALL, $0.0146$ on \texttt{GO:0005576 extracellular region} for AML, and $0.0073$ on \texttt{GO:0007165 signal transduction} for P53, identical with or without GO-CAMs). As the Gene Ontology Consortium's Reactome-to-GO-CAM and Noctua curation expands coverage from 23\% toward genome-wide scale, structured causal relational SD will capture this mechanistic precision without sacrificing genome-wide recall.
 \end{enumerate}
+
+\begin{table}[htbp]
+\centering
+\caption{Exploratory full-cohort GO-CAM Prolog hypotheses discovered on Subramanian et al.\ (2005) contrasts ($N=1{,}551$--$1{,}556$). Because these full-cohort Fisher statistics are post-selection summaries (requiring independent validation), each row notes its corresponding out-of-fold / confounding audit from Section~\ref{sec:gocam-audit}.}
+\label{tab:exp11-rules}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{@{}lccccp{7.6cm}@{}}
+\toprule
+\textbf{Contrast} & \textbf{Cov.} & \textbf{Prec.\ vs.\ Base} & \textbf{Unadj.\ OR} & \textbf{Audit / Adj.\ Result} & \textbf{Extracted GO-CAM Prolog Hypothesis \& Example DE Genes}\\
+\midrule
+\textbf{ALL-up} & $7.5\%$ ($116$) & $53.4\%$ vs.\ $29.5\%$ & $3.02$ & Adj.\ $\mathrm{OR}{=}2.36$ ($p{=}8.3{\times}10^{-5}$) &
+  \texttt{findall(V, (has\_gocam\_activities(X,G1), enablement(G1,protein\_complex), n\_out\_edges(G1,V)), L), avg\_list(L,Avg), Avg >= 1.00.} \newline
+  \emph{Genes:} \texttt{CD79A/B} (BCR), \texttt{PSMA6/C5} (proteasome), \texttt{NFYA/C}, \texttt{NUP50/88/133}.\\
+\midrule
+\textbf{ALL-up} & $42.0\%$ ($652$) & $34.2\%$ vs.\ $29.5\%$ & $1.48$ & DFD $p_{\mathrm{perm}}{=}0.005$ (\texttt{causal\_hub}) &
+  \texttt{has\_gocam\_activities(X,G1), causal\_role(G1,causal\_hub), has\_gocam\_causal\_edges(G1,E1), direction(E1,incoming\_from\_reg).} \newline
+  \emph{Genes:} \texttt{CD19}, \texttt{PSMA6}, \texttt{MAP3K7}, \texttt{CXCR4}, \texttt{CASP7}, \texttt{NUP50}.\\
+\midrule
+\textbf{AML-up} & $26.8\%$ ($415$) & $30.4\%$ vs.\ $22.7\%$ & $1.76$ & \textbf{Model-Grp.\ OOF} $p{=}2.1{\times}10^{-5}$ &
+  \texttt{has\_gocam\_activities(X,G1), has\_gocam\_causal\_edges(G1,E1), partner\_cc(E1,plasma\_membrane), relation(E1,direct\_pos\_reg).} \newline
+  \emph{Found by \texttt{Cross2}$\to$DSSD (5/5 folds); \RelSQGNN{} \texttt{upstream\_activator} $\ge 2$ is weak ($\mathrm{OR}{=}1.58$, DFD $p{=}0.080$).}\\
+\midrule
+\textbf{P53 WT} & $22.1\%$ ($344$) & $16.3\%$ vs.\ $10.0\%$ & $2.16$ & $93.7\%$ of PM; Cross2 OOF $p{=}3.3{\times}10^{-5}$ &
+  \texttt{findall(V, (has\_gocam\_activities(X,G1), cc\_slim(G1,plasma\_membrane), n\_in\_edges(G1,V)), L), avg\_list(L,Avg), Avg <= 1.50.} \newline
+  \emph{Audit:} Close to flat \texttt{plasma\_membrane} ($\mathrm{OR}{=}1.96$); \texttt{Cross2}'s 2-hop \texttt{partner\_cc=PM $\wedge$ direct\_pos\_reg} generalizes better under model-grouped CV.\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
 
 % ============================================================================
 % CHAPTER 8: DISCUSSION OF ADVANTAGES, DISADVANTAGES & GUIDANCE
@@ -1165,7 +1232,7 @@ Yes---and equally importantly, the comparison reveals \emph{both} genuine mechan
 \chapter{Discussion: Advantages, Disadvantages, Failure Modes, and Practical Guidance}
 \label{ch:discussion}
 
-Having tested 16 methods across eight sequential controlled, real functional genomics (GO + GO-CAMs), and multi-table benchmarks, we now synthesize a balanced engineering assessment of where \RelSQGNN{} and \RelSQTrf{} help, where they fail, and when a classical or alternative neurosymbolic tool is preferable. Table~\ref{tab:tradeoffs} summarizes the landscape.
+Having tested 17 methods across eight sequential controlled, real functional genomics (GO + GO-CAMs), and multi-table benchmarks, we now synthesize a balanced engineering assessment of where \RelSQGNN{} and \RelSQTrf{} help, where they fail, and when a classical or alternative neurosymbolic tool is preferable. Table~\ref{tab:tradeoffs} summarizes the landscape.
 
 \begin{table}[htbp]
 \centering
@@ -1173,49 +1240,52 @@ Having tested 16 methods across eight sequential controlled, real functional gen
 \label{tab:tradeoffs}
 \scriptsize
 \setlength{\tabcolsep}{3pt}
+\begin{adjustbox}{max width=\textwidth, max totalheight=0.84\textheight}
 \begin{tabular}{@{} >{\raggedright\arraybackslash}p{2.3cm} >{\raggedright\arraybackslash}p{2.7cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{2.5cm} @{}}
 \toprule
 \textbf{Method Family} & \textbf{Best Operating Regime} & \textbf{Strengths} & \textbf{Weaknesses / Failures} & \textbf{Interpretability}\\
 \midrule
-\textbf{Preranked GSEA}~\cite{subramanian2005gsea} & Subtle rank-tail shifts in curated pathways (\texttt{P53}) & Recovers all 6/6 Subramanian (2005) \texttt{P53} pathways verbatim; threshold-free KS sensitivity & Single pre-defined sets only; cannot synthesize conjunctions or causal-topology rules; low global WRAcc & Ranked pathway list + leading edge\\
-\textbf{Cross2 $\to$ Official DSSD} & Small--medium $N$, 2-hop joins, heavy noise & Sub-second speed; strong at 25\% noise \& prob.\ SD; leads real AML GO-CAM (0.0204) & Provably fails 3-way \& 4-way co-ref (0.000); $O((TC)^2)$ features; fixed-$K$ budget & Hard compound rules\\
-\textbf{Cross2 $\to$ Official SSD++} & Single-table, disjunctive, \& multi-rule SD & Leads single-table SD (0.18--0.25) and \texttt{F1 DNF} (0.036); exact $\hat{K}{=}2.00{\pm}0.00$ on planted $K^*=2$; strong under \texttt{alpha\_gain=0.0} & Default \texttt{alpha\_gain=1.0} favors tiny high-lift subgroups; relies on Stage-1 prop.\ for multi-table joins & Hard ordered MDL rule list\\
-\textbf{RELAGGS / Cond-Agg} & Numeric / multi-table aggregations & Fastest ($<0.5$s, $<450$~MB); leads \texttt{Trains}, \texttt{Zendo2}, \texttt{Mutag-188}, \texttt{F1 Drivers} & Unconditional RELAGGS fails filtered \texttt{COUNT} (0.0028); Cond-Agg needs explicit filter templates & Hard aggregate rules\\
+\textbf{Weighted-KS GSEA}~\cite{subramanian2005gsea} & Subtle rank-tail shifts in curated pathways (\texttt{P53}) & Recovers all 6/6 Subramanian (2005) \texttt{P53} pathways under phenotype-label permutation; threshold-free KS sensitivity & Single pre-defined sets only; cannot synthesize conjunctions or causal-topology rules; low global WRAcc & Ranked pathway list + leading edge\\
+\textbf{Uncapped Cross-$k$ $\to$ Official DSSD} & Multi-table joins ($k \le 4$), heavy noise, GO-CAMs & Solves every 3- \& 4-table parity task ($0.25$--$28.8$~s, $10/10$); leads real GO-CAM \texttt{P53} ($0.0144$) and \texttt{AML} ($0.0205$) under model-grouped CV & Must choose join order $k$; $O((TC)^k)$ raw features before $O(\mathrm{nnz})$ sparse WRAcc filter; fixed-$K$ budget & Hard compound rules\\
+\textbf{Stage-1 $\to$ Official SSD++} & Single-table, disjunctive, \& multi-rule SD & Leads single-table SD (0.18--0.25) and \texttt{F1 DNF} ($0.044$ CV / $0.029$ temporal w/ \texttt{Cond-Agg}); exact $\hat{K}{=}2.00{\pm}0.00$ on $K^*=2$; \texttt{alpha\_gain=0.0} and \texttt{1.0} match once \texttt{min\_support} is set & Relies on Stage-1 propositionalization for multi-table joins & Hard ordered MDL rule list\\
+\textbf{RELAGGS / Cond-Agg} & Numeric / multi-table aggregations & Fastest ($<0.5$s, $<450$~MB); \texttt{RELAGGS} leads \texttt{Trains}, \texttt{Zendo2}, \texttt{F1 Drivers}; \texttt{Cond-Agg} solves 2$\times$2 XOR \texttt{AVG} \& leads model-grouped \texttt{ALL} GO-CAM ($0.0114$, DFD $p{=}0.005$) & Unconditional RELAGGS fails filtered \texttt{COUNT} \& 2$\times$2 XOR \texttt{AVG}; Cond-Agg needs explicit filter templates & Hard aggregate rules\\
+\textbf{Official Java \texttt{TreeLiker} (\texttt{HiFi}/\texttt{RelF})} & Tree-structured relational features & Exact upstream Java implementation of tree-shaped feature generation & Fails 4-table parity ($0/5$ at $C{=}0$); times out ($30$~s) at $C{=}2$ & Hard relational features\\
 \textbf{SEGS / Official Hedwig} & Broad ontology-backed genomics (GO / Reactome) & Fast ($0.04$s) \& exact on GO \texttt{is\_a} $\cap$ KEGG; leads real \texttt{ALL-up} (0.0386 \texttt{nuclear lumen}) & Collapses to $\approx 0$ on multi-hop PPI partner counts; cannot bind causal-edge variables & Hard ontology rules\\
-\textbf{Official Popper 5.0 (\texttt{--noisy})} & Small-$N$ multi-table ($N \le 1$k), noisy logic & Leads \texttt{Mutag-42} \& \texttt{IMDb Top}; strong under 5--25\% noise at 60~s budget; compact Prolog & No numeric/count aggregates; fails 3-way w/ distractors \& 6-table $N{=}4$k grounding & Hard first-order Prolog\\
+\textbf{Official Popper 5.0 (\texttt{--noisy})} & Small-$N$ multi-table ($N \le 1$k), noisy logic & Leads \texttt{Mutag-42} \& \texttt{IMDb Top}; strong under 5--25\% noise at 60~s budget; compact Prolog & No numeric/count aggregates; solves only $1/5$ 4-table parity even at \texttt{max\_body=8, max\_vars=5} ($60$~s) & Hard first-order Prolog\\
 \textbf{Official Metagol} & Noise-free structured / recursive logic & Genuine predicate invention (\texttt{target\_1}); low RAM on small $N$ & Collapses to 0.000 at $\ge 5\%$ noise; timeout at $N \ge 5$k or $M=32$ & Hard Prolog + invented preds.\\
 \textbf{Official Google NLM} & Small-$N$ relational prediction, 2-hop PPI & Strong black-box on \texttt{IMDb Top} (0.115), \texttt{Mutag-188} (0.173), synth.\ PPI (0.120) & Pure black box; fails 3-way parity ($-0.003$); $O(N E^2)$ RAM hits $2{,}691$~MB at $N{=}10$k & None (black-box)\\
 \textbf{$\partial$ILP (PyTorch)} & Small-vocab relational logic (\texttt{Trains}, \texttt{Carcinog.}) & Leads \texttt{Carcinogenesis} (0.041) \& ties \texttt{Trains} (0.125) with direct Prolog clauses; fast & Solves only 1/10 3-way parity; fails conditional counts \& ontology intersections & Hard Prolog + fuzzy BB\\
 \textbf{Official Syflow} & Propositionalized tabular SD & Fast ($<2$s); leads \texttt{Mutag-188} (0.169) \& strong on \texttt{Mushroom} (0.193) & Needs Stage-1 prop.\ for joins; weak on \texttt{F1} (0.025--0.030); $2{,}533$~MB at $N{=}10$k & Hard conjunctive rules\\
 \textbf{Official PyG R-GCN} & High fan-out $M$, 3- \& 4-way parity, prediction & Solves 10/10 3-way \& 4-way parity; $9.5$s / $816$~MB at $M{=}32$; top BB ceiling & Pure black box; no standalone Prolog rules; categorical encoder misses raw continuous \texttt{AVG} & None (black-box)\\
-\textbf{\RelSQTrf{} (Dense)} & Moderate fan-out, exploratory nuisance control & Unified atomic vocab; linear-$L$ schema masking & Slowest at $M=32$ ($81.8$s, $2{,}209$~MB $O(M^2)$); 6/10 3-way parity saddle; Entmax $\approx$ Softmax & Hard Prolog (exist.\ + agg.)\\
-\textbf{\RelSQGNN{} (Ours)} & Deep 3- \& 4-table co-ref, mixed exist.+\texttt{COUNT}/\texttt{AVG}, GO-CAM causal topology & \textbf{10/10} 3-way \& \textbf{8/10} 4-way parity from atomic tokens (defeating \texttt{Cross3}); solves \texttt{COUNT} \& true continuous \texttt{AVG}; $2.3\times$ faster than Trf at $M{=}32$; significant real GO-CAM mechanisms & $53\times$--$497\times$ slower on CPU than DSSD/RELAGGS; $O(C^2)$ clique RSS at $C{=}24$ ($1{,}890$~MB); univariate extractor matches/beats it on low-hop real/single-table data; Boosted MDL unstable ($\hat{K}{=}1.00{\pm}1.05$) & Hard val-pruned Prolog (exist.\ + \texttt{COUNT}/\texttt{AVG})\\
+\textbf{\RelSQTrf{} (Dense)} & Moderate fan-out, exploratory nuisance control & Unified atomic vocab; linear-$L$ schema masking & Slowest at $M=32$ ($81.8$s, $2{,}209$~MB $O(M^2)$); 4/10 3-way parity saddle; Entmax $\approx$ Softmax & Hard Prolog (exist.\ + agg.)\\
+\textbf{\RelSQGNN{} \& Row-Entity (Ours)} & Diagnostic neural-symbolic testbed; narrow-$C$ 3-/4-hop extraction & \textbf{29--30/30} 3-way \& \textbf{8/10} 4-way Prolog recovery from atomic tokens; 30-seed proof that LOO occlusion beats GradNorm ($p \le 0.026$); Row-Entity cuts $C{=}24$ runtime $7.3\times$ & Beaten by uncapped \texttt{Cross3}/\texttt{Cross4} on every parity task; SGD fails wide-row parity ($C \ge 8$); untrained/univariate extractors tie or beat it on continuous \texttt{AVG} and 10/12 real tasks; beaten by symbolic miners on model-grouped GO-CAM CV; Boosted MDL unstable ($\hat{K}{=}1.00{\pm}1.05$) & Hard val-pruned Prolog (exist., numeric lit., \texttt{COUNT}/\texttt{AVG})\\
 \bottomrule
 \end{tabular}
+\end{adjustbox}
 \end{table}
 
-\section{Where \RelSQGNN{} Succeeds}
+\section{What Our Controls Establish (Positive Findings)}
 \begin{enumerate}[leftmargin=1.6em]
-  \item \textbf{Deep Multi-Table Co-Reference Without $O((TC)^k)$ Feature Materialization:} Combining residual \texttt{RGCNConv} + pure \texttt{global\_max\_pool} + leave-one-out token occlusion recovers exact 3-table ($10/10$, fidelity $1.000$) and 4-table ($8/10$, soft $10/10$, fidelity $0.950$) Prolog rules from atomic tokens where \texttt{Cross2}/\texttt{Cross3} $\to$ DSSD, dense \RelSQTrf{}, $\partial$ILP, NLM, Popper~5.0, Metagol, and untrained/univariate extractors fail.
-  \item \textbf{Mixed Existential, Filtered \texttt{COUNT}, and Quantitative Continuous \texttt{AVG} Discovery:} \RelSQGNN{}-Hybrid solves both variable-cardinality filtered \texttt{COUNT} ($0.1875$) and \texttt{COUNT}-unsolvable continuous conditional \texttt{AVG} ($0.1872$) with verbatim executable Prolog rules, while blocking categorical identifier codes and single-row fake averages.
-  \item \textbf{Structured Causal Activity Discovery on Real Human GO-CAMs:} Over 1,520 production human GO-CAMs and Subramanian et al.\ (2005) expression contrasts, \RelSQGNN{} uncovers statistically significant causal-topology rules invisible to flat GSEA (ALL-up \texttt{protein\_complex} hubs at $\mathrm{OR}=3.02, p=1.59 \times 10^{-8}$; P53-WT plasma-membrane initiators at $\mathrm{OR}=2.16, p=2.29 \times 10^{-5}$).
+  \item \textbf{Neural Multi-Hop Prolog Recovery at Narrow Width with 30-Seed Attribution Proof:} Residual \texttt{RGCNConv} paired with leave-one-out token occlusion and validation-pruned Prolog extraction recovers exact 3-table ($29$--$30/30$ seeds, fidelity $0.977$--$0.999$) and 4-table ($8/10$ hard, $10/10$ soft) Prolog clauses directly from atomic tokens---outperforming bounded-$k$ \texttt{Cross2}/\texttt{Cross3}, official Java \texttt{TreeLiker} (\texttt{HiFi}/\texttt{RelF}), Popper~5.0 (\texttt{max\_body=8, max\_vars=5}), dense \RelSQTrf{}, $\partial$ILP, NLM, and untrained/univariate extractors. On 30 seeds, LOO occlusion significantly outperforms gradient-norm attribution ($29/30$ vs.\ $21$--$22/30$, $p \le 0.026$), whereas \texttt{add} vs.\ \texttt{mean} and pure \texttt{max} vs.\ \texttt{max\_attn} do not differ ($p > 0.30$).
+  \item \textbf{Methodological Hygiene for Neural Rule Extraction:} Our calibration proof (Proposition~\ref{prop:wracc-calibration}), strict separation of executable Prolog rules from black-box ceilings, and untrained/univariate extractor controls prevent three widespread evaluation illusions: classifier-ceiling inflation on single-table SD, crediting a categorical GNN for continuous thresholds found by the extractor itself (Experiment~2), and in-sample post-selection $p$-value inflation on correlated biological pathways (Experiment~8).
+  \item \textbf{Structured GO-CAM Representations Add Mechanistic Value Over Flat Bags:} On real human expression benchmarks paired with 1,520 GO-CAMs, our 3-table relational schema yields model-grouped out-of-fold enrichments on \texttt{P53 WT} ($\mathrm{OR}=2.13, p=3.3\times 10^{-5}$), \texttt{AML-up} ($\mathrm{OR}=1.76, p=2.1\times 10^{-5}$), and search-corrected DFD survival on \texttt{ALL-up} ($p_{\mathrm{perm}}=0.0050$), alongside an \texttt{ALL-up} outgoing-degree \texttt{protein\_complex} hypothesis that survives both nuclear-lumen and annotation-density adjustment ($\mathrm{OR}_{\mathrm{adj}}=2.36, p=8.3\times 10^{-5}$).
 \end{enumerate}
 
-\section{Where \RelSQGNN{} and \RelSQTrf{} Fail or Are the Wrong Tool}
+\section{Where \RelSQGNN{} and \RelSQTrf{} Fail or Lack Practical Advantage}
 \begin{enumerate}[leftmargin=1.6em]
-  \item \textbf{Standard Low-Hop Real and Single-Table Datasets:} On the eleven classic, custom \texttt{rel-f1} (CV and post-2007 temporal split), and single-table benchmarks, a simple univariate extractor ties or exceeds \RelSQGNN{} on most tasks, and fast classical baselines (\texttt{RELAGGS}, \texttt{Popper 5.0}, \texttt{DSSD}, and \texttt{Official SSD++} with \texttt{alpha\_gain=0.0}) are stronger and $53\times$--$497\times$ faster on CPU.
-  \item \textbf{Wide Tables ($C \ge 16$ Distractors) Under Intra-Row Cliques:} Token-level \textsc{SameEntity} cliques create $O(C^2)$ edges per row ($1{,}890$~MB / $44.7$~s at $C=24$), and dense serialization buffers add memory overhead over plain PyG R-GCN ($3.7\times$ slower at $M=32$). Our naive virtual row-hub implementation cut edges $9.5\times$ at $C=12$ but diluted the signal attribute (soft WRAcc $0.024$), leaving attention-gated row hubs for future work.
-  \item \textbf{Multi-Rule Covering and Disjunctive Lists:} Across 10 seeds on planted $K^*=2$, \RelSQGNN{} + Boosted MDL exhibits high variance ($\hat{K} = 1.00 \pm 1.05$) whereas Official SSD++ recovers $\hat{K} = 2.00 \pm 0.00$ consistently. Furthermore, positive-only Prolog extraction lacks negated literals needed on disjunctive single-table problems like Tic-Tac-Toe.
-  \item \textbf{Small-Sample Correlation EMM and Exploratory Language Bias:} On Windsor Housing ($N=546$), no method clears the DFD randomization null ($p \ge 0.086$). Differentiable nuisance deconfounding was verified only in a 3-seed \RelSQTrf{} proof-of-concept, and actionability cost priors remain untested empirically.
+  \item \textbf{No Demonstrated Win Over Order-Matched Uncapped Propositionalization:} Once artificial feature caps are replaced by $O(\mathrm{nnz})$ sparse WRAcc pre-filtering, uncapped \texttt{Cross3}/\texttt{Cross4} $\to$ DSSD solves every 3-table ($C \le 16$, $0.25$--$28.8$~s) and 4-table ($C \le 2$, $0.32$--$1.55$~s) parity task at $0.1875 \pm 0.0000$. Meanwhile, although sparse $O(M)$ Row-Entity \RelSQGNN{} cuts $C=24$ runtime $7.3\times$ ($163.4 \to 22.4$~s), SGD hits a fundamental Statistical Query / wide-row parity memorization barrier at $C \ge 8$ (and 4-table $C=2$).
+  \item \textbf{Extractor-Only Controls Match or Beat Trained GNNs on Continuous Aggregates and Low-Hop Real Data:} On the 2$\times$2 XOR conditional \texttt{AVG} task, the trained categorical soft GNN sits at chance ($-0.0009$) while an untrained network plus the aggregate extractor scores $0.1875$. Across the 12 classic, custom \texttt{rel-f1} (including honest 1-to-1 numeric-literal parity), and single-table rows, \RelSQGNN{} leads 0 of 12 rows and a univariate extractor ties or beats it on 10 of 12 rows.
+  \item \textbf{Symbolic Relational Miners Outperform \RelSQGNN{} on Real Human GO-CAMs:} Under model-grouped 5-fold CV, \texttt{Cross2} $\to$ DSSD (\texttt{P53}, \texttt{AML}) and \texttt{Cond-Agg} $\to$ DSSD (\texttt{ALL}) beat \RelSQGNN{} on all three contrasts, while production GO-CAMs currently cover only $23.2\%$ of GO-annotated human genes.
+  \item \textbf{Multi-Rule Covering, Small-Sample EMM, and Untested Soft Language Bias:} Across 10 seeds on planted $K^*=2$, \RelSQGNN{} + Boosted MDL gives $\hat{K} = 1.00 \pm 1.05$ vs.\ exact $2.00 \pm 0.00$ for Official SSD++; Windsor Housing EMM is null against DFD ($p \ge 0.086$); and differentiable scientific language bias remains a 3-seed synthetic proof-of-concept with actionability cost priors empirically untested.
 \end{enumerate}
 
 \section{Practical Decision Guide for Practitioners}
 \begin{itemize}[leftmargin=1.6em]
-  \item \textbf{Single-table or disjunctive tabular SD:} Use \textbf{Official SSD++} (\texttt{RuleList} with \texttt{alpha\_gain=0.0}) for automatic MDL rule lists, or \texttt{pysubgroup} DSSD / Syflow for top-$K$ sets.
-  \item \textbf{Functional genomics over flat GO/Reactome/MSigDB libraries:} Pair \textbf{Preranked GSEA} (subtle rank-tail shifts in small canonical pathways) with \textbf{SEGS} or \textbf{Official Hedwig} (high-coverage ontological cohorts like \texttt{GO:0031981 nuclear lumen} in milliseconds with Fisher/FDR control).
-  \item \textbf{Mechanistic causal-activity discovery over structured GO-CAMs:} Pair \textbf{\RelSQGNN{}} with \textbf{Cross2 $\to$ DSSD} over the 3-table GO-CAM schema to uncover enablement, causal-role, and causal-degree mechanisms, keeping in mind the current $23.2\%$ GO-CAM genome coverage boundary.
-  \item \textbf{Small or low-hop multi-table databases ($d \le 2$):} Use \textbf{RELAGGS} / \textbf{Cond-Agg $\to$ DSSD}, \textbf{Cross2 $\to$ DSSD/SSD++ (\texttt{alpha\_gain=0.0})}, or \textbf{Official Popper~5.0 (\texttt{--noisy})}.
-  \item \textbf{Deep multi-table co-reference ($d \ge 3$--$4$ tables) where compound propositionalization explodes or collapses:} Use \textbf{\RelSQGNN{} (\texttt{RGCNConv} + pure \texttt{global\_max\_pool} + LOO occlusion + validation-pruned Prolog extraction)}---always evaluating hard extracted clauses out-of-sample.
+  \item \textbf{Single-table or disjunctive tabular SD:} Use \textbf{Official SSD++} (\texttt{RuleList} with explicit \texttt{min\_support}) for automatic MDL rule lists, or \texttt{pysubgroup} DSSD / Syflow for top-$K$ sets.
+  \item \textbf{Functional genomics over flat GO/Reactome/MSigDB libraries:} Pair \textbf{Phenotype-Permutation GSEA} (subtle rank-tail shifts in small canonical pathways) with \textbf{SEGS} or \textbf{Official Hedwig} (high-coverage ontological cohorts like \texttt{GO:0031981 nuclear lumen} in milliseconds with Fisher/FDR control).
+  \item \textbf{Mechanistic causal-activity discovery over structured GO-CAMs:} Use \textbf{\texttt{Cross2} $\to$ DSSD} and \textbf{\texttt{Cond-Agg} $\to$ DSSD} over our 3-table GO-CAM schema, always validating with model-grouped CV, DFD label permutation, and annotation-density controls while keeping in mind the $23.2\%$ GO-CAM genome coverage boundary.
+  \item \textbf{Low-hop or bounded-depth multi-table databases ($d \le 4$):} Use \textbf{RELAGGS}, \textbf{Cond-Agg $\to$ DSSD/SSD++}, \textbf{Uncapped sparse WRAcc-filtered \texttt{Cross}-$k$ $\to$ DSSD}, or \textbf{Official Popper~5.0 (\texttt{--noisy})}.
+  \item \textbf{Research on differentiable neural rule extraction:} Use \textbf{\RelSQGNN{} + LOO token occlusion} strictly paired with hard-rule out-of-sample scoring and untrained/univariate extractor baselines, targeting open frontiers such as wide-row parity optimization, continuous-encoder fusion, and differentiable scientific language bias.
   \item \textbf{Pure black-box prediction at extreme fan-out ($M \gg 32$):} Use sparse \textbf{PyTorch Geometric R-GCN} (or RDL models~\cite{fey2024rdl}) on GPU.
 \end{itemize}
 
@@ -1225,15 +1295,15 @@ Having tested 16 methods across eight sequential controlled, real functional gen
 \chapter{Conclusion and Future Work}
 \label{ch:conclusion}
 
-This monograph investigated how neural relational encoders---schema-masked Transformers (\RelSQTrf{}) and sparse relation-typed Relational Graph Convolutional Networks (\RelSQGNN{})---bridge symbolic relational subgroup discovery, inductive logic programming, and semantic data mining.
+This monograph investigated how neural relational encoders---schema-masked Transformers (\RelSQTrf{}), token-level relation-typed GNNs (\RelSQGNN{}), and sparse $O(M)$ Row-Entity GNNs---connect symbolic relational subgroup discovery, inductive logic programming, and semantic functional genomics.
 
-Our formal analysis proved general-$k$ pre-join co-reference collapse, established linear-$L$ hop reach with clipped-ReLU existential gates for 1-hop node-level encoders, and showed why prior-balanced WRAcc cross-entropy requires strict hard-rule evaluation separated from black-box ceilings. Empirically, isolating each architectural component identified a specific, verifiable regime of advantage: residual \texttt{RGCNConv} with pure \texttt{global\_max\_pool}, leave-one-out token occlusion, and validation-pruned Prolog extraction recovers exact 3-table ($10/10$) and 4-table ($8/10$) Prolog rules from atomic tokens where $k \le 3$ compound Wordification, dense attention, and untrained/univariate extractors fail; solves both filtered \texttt{COUNT} and \texttt{COUNT}-unsolvable continuous \texttt{AVG}; matches top baselines under heavy label noise; and uncovers statistically significant causal-topology rules on real human GO-CAMs. At the same time, controlled ablations clearly delimit its scope: on standard low-hop real and single-table datasets, classical symbolic pipelines and univariate extraction remain stronger and far faster on CPU.
+Our theoretical analysis proved general-$k$ pre-join co-reference collapse, linear-$L$ hop reach with exact rescaled clipped-ReLU existential gates, and the WRAcc classifier-ceiling calibration theorem. Empirically, enforcing strict hard-rule evaluation alongside order-matched uncapped symbolic baselines and extractor-only controls produced a clear, transparent synthesis: while \RelSQGNN{} reliably recovers exact 3-table ($29$--$30/30$) and 4-table ($8/10$) executable Prolog rules from atomic tokens at narrow width---with 30-seed statistical proof that LOO token occlusion outperforms gradient-norm attribution ($p \le 0.026$)---no configuration yet outperforms order-matched uncapped sparse \texttt{Cross3}/\texttt{Cross4} on parity benchmarks, wide-row strict parity ($C \ge 8$) hits an SGD memorization barrier even in $O(M)$ row graphs, untrained or univariate extractors match or beat trained GNNs on continuous conditional \texttt{AVG} and 10 of 12 real tasks, and symbolic relational miners outperform \RelSQGNN{} on real human GO-CAMs under model-grouped CV. At the same time, the structured 3-table GO-CAM representation itself yields genuine model-grouped and search-corrected biological hypotheses that complement flat GSEA and ontology-closed SEGS/Hedwig.
 
-Three concrete directions remain for future work:
+Three concrete directions stand out for future research:
 \begin{enumerate}[leftmargin=1.6em]
-  \item \textbf{Attention-Gated Row Hubs and Native Sparse Serialization:} Developing learned attention-gated row hubs that achieve $O(MC)$ edge complexity without the wide-row signal dilution observed in unweighted row hubs, while removing the dense $N \times m \times m$ extraction buffer.
-  \item \textbf{Negated Literals and Stable Multi-Rule Neural Covering:} Extending the Prolog witness extractor to support explicit negated literals (\texttt{\textbackslash+ attr(E, v)}) and stabilizing multi-rule MDL covering to match Official SSD++'s consistency on planted $K^* \ge 2$ and disjunctive single-table tasks.
-  \item \textbf{Real Biomedical Validation of Soft Language Bias:} Testing nuisance deconfounding and actionability cost priors empirically on multi-seed real single-cell or biobank cohorts alongside expanding GO-CAM coverage.
+  \item \textbf{Cracking Wide-Row Parity Optimization and Continuous-Scalar Fusion:} Overcoming the SGD Statistical Query barrier on wide-row relational graphs ($C \ge 8$) and encoding continuous numeric attributes natively inside message passing so neural encoders contribute directly to conditional-\texttt{AVG} discovery rather than deferring to post-hoc threshold scans.
+  \item \textbf{Negated Literals and Stable Multi-Rule Neural Covering:} Extending witness extraction to explicit negated literals (\texttt{\textbackslash+ attr(E, v)}) and stabilizing multi-rule MDL covering to match Official SSD++ on disjunctive and multi-subtype schemas.
+  \item \textbf{Differentiable Scientific Language Bias and Expanded GO-CAM Discovery:} Developing and validating differentiable scientific priors (nuisance residualization, study-bias penalization, and actionability costs) on real disease cohorts---where flexible soft language constraints offer a distinct scientific capability beyond hard symbolic search---alongside expanding GO-CAM genome coverage.
 \end{enumerate}
 
 % ============================================================================
@@ -1256,18 +1326,20 @@ All source code, benchmark generators, real GO-CAM download/parsing scripts, uni
 \toprule
 \textbf{Method} & \textbf{Exact Configuration / Implementation Details} \\
 \midrule
-\RelSQGNN{} (Ours) & PyTorch + PyG 2.8.1 \texttt{RGCNConv(aggr='add')} (ablated vs.\ \texttt{'mean'}), residual ReLU, $d=64$ (synthetic) / $48$ (real), $L=3$ (3-way) / $4$ (4-way) / $2$ (2-hop \& real), pure \texttt{global\_max\_pool} readout (ablated vs.\ \texttt{max\_attn}, \texttt{attn}, \texttt{mean}), AdamW $\mathrm{lr}=3\times 10^{-3}$, weight decay $10^{-3}$, dropout $0.05$, batch size $64$ ($128$ for $N \ge 5$k), $35$--$45$ epochs, val-split checkpointing every 2 epochs, top-48 LOO occlusion, tautology strip ($\ge 98\%$), numeric-only multi-row \texttt{AVG} guard, val-split backward pruning + abstention ($\mathrm{val\_wracc} \le 0$). \\
+\RelSQGNN{} (Ours) & PyTorch + PyG 2.8.1 \texttt{RGCNConv(aggr='add')} (ablated vs.\ \texttt{'mean'}), residual ReLU, $d=64$ (synthetic) / $48$ (real), $L=3$ (3-way) / $4$ (4-way) / $2$ (2-hop \& real), pure \texttt{global\_max\_pool} readout (ablated vs.\ \texttt{max\_attn}, \texttt{attn}, \texttt{mean}), AdamW $\mathrm{lr}=3\times 10^{-3}$, weight decay $10^{-3}$, dropout $0.05$, batch size $64$ ($128$ for $N \ge 5$k), $35$--$45$ epochs, val-split checkpointing every 2 epochs, top-48 LOO occlusion, tautology strip ($\ge 98\%$), numeric-only multi-row \texttt{AVG} guard + honest 1-to-1 numeric literal rendering, val-split backward pruning + abstention ($\mathrm{val\_wracc} \le 0$). \\
+Row-Entity \RelSQGNN{} & Sparse $O(M)$-node / $O(M_{\mathrm{fk}})$-edge PyG \texttt{RGCNConv} with learned per-token gates, zero dense $N\times m\times m$ matrix, hierarchical Row$\to$Token LOO occlusion. \\
 \RelSQTrf{} (Dense) & PyTorch schema-masked Transformer, $d=64$ / $48$, $4$ heads, $L=2$--$3$, GELU FFN, LayerNorm, $1.5$-Entmax vs.\ Softmax slot query pooling, AdamW $\mathrm{lr}=3\times 10^{-3}$, $35$--$45$ epochs. \\
-Official \texttt{pysubgroup} 2.0.0 & \texttt{ps.DSSD(selection='cover', beam\_width=12, alpha=0.5)}, \texttt{WRAccQF} (and \texttt{CorrelationDifferenceQF} for EMM), depth $2$, $3$--$5$ subgroups; Stage-1 \texttt{word\_cross\_n2} / \texttt{n3} (TF thresholds $\ge 1,2,3,5$) or \texttt{direct} (single-table). \\
+Official \texttt{pysubgroup} 2.0.0 & \texttt{ps.DSSD(selection='cover', beam\_width=12, alpha=0.5)}, \texttt{WRAccQF} (and \texttt{CorrelationDifferenceQF} for EMM), depth $2$, $3$--$5$ subgroups; Stage-1 \texttt{word\_cross\_n2}/\texttt{n3}/\texttt{n4} (uncapped sparse WRAcc pre-filter top-$256$ in $O(\mathrm{nnz})$, TF thresholds $\ge 1,2,3,5$), \texttt{cond\_agg}, or \texttt{direct}. \\
+Official Java \texttt{TreeLiker.jar} & OpenJDK~27 running upstream \texttt{TreeLiker.jar} (\texttt{python-rdm} wrapper) in both \texttt{HiFi} and \texttt{RelF} modes ($30$~s timeout) piped into \texttt{pysubgroup} DSSD. \\
 Official \texttt{RuleList} (SSD++) & \texttt{SubgroupListCategorical(max\_depth=3, beam\_width=10, max\_rules=5)}, evaluated under both \texttt{alpha\_gain=0.0} (absolute gain) and \texttt{alpha\_gain=1.0} (normalized gain), \texttt{min\_support} $= \max(3, \lfloor 0.02 N_{\mathrm{tr}} \rfloor)$ (or $15$ on synthetic); scored by test union WRAcc over positive-lift rules. \\
-Official Popper 5.0 & \texttt{--noisy} MaxSynth MDL, \texttt{clingo} 5.8.3 + \texttt{janus-swi}, \texttt{max\_body=5}, \texttt{max\_vars=4}, \texttt{max\_clauses=2}, $15$~s (small) / matched $60$~s timeout (\texttt{max\_train\_examples=600}) in Exp 3. \\
+Official Popper 5.0 & \texttt{--noisy} MaxSynth MDL, \texttt{clingo} 5.8.3 + \texttt{janus-swi}, \texttt{max\_body=5, max\_vars=4} (default) and \texttt{max\_body=8, max\_vars=5} (4-table parity), $15$~s (small) / matched $60$~s timeout (\texttt{max\_train\_examples=600}). \\
 Official Metagol & SWI-Prolog 10.0, dyadic chain/ident/curry metarules, $12$--$15$~s timeout (noise-free exact ILP). \\
 Official PyG R-GCN (BB) & \texttt{RGCNConv} over 4 schema edge types, hidden dim $64$ (synthetic) / $48$ (real), $L=2$--$4$, \texttt{global\_max\_pool} + \texttt{global\_mean\_pool} + linear head, $35$--$45$ epochs. \\
 Official Google NLM & \texttt{LogicMachine} (arity $\le 2$, 4-fn stdlib \texttt{jactorch} shim), depth $3$, hidden dim $16$, unary $P^{(1)}$ + binary FK $P^{(2)}$ tensors. \\
 Official Syflow & Upstream \texttt{And\_Finder} layer paired with closed-form Bernoulli KL loss, $300$ epochs, $\mathrm{lr}=5\times 10^{-2}$. \\
 $\partial$ILP (PyTorch) & Softmax rule templates, $T=3$ fuzzy $T_P$ steps (product t-norm, probabilistic sum), $60$ epochs, Adam $\mathrm{lr}=0.05$. \\
 Official Hedwig 0.3.1 & \texttt{rdflib} 7.6, Python 3 patched, CSV+TSV semantic namespace roots, \texttt{leaves=True}, \texttt{score='wracc'}, \texttt{beam=8}, \texttt{depth=3}, \texttt{adjust='fdr'}, \texttt{FDR=0.25}, $20$~s subprocess guard. \\
-Preranked GSEA (2005) & Exact weighted-KS ($p=1$), $1{,}000$ size-matched permutations (Part A) / $300$ (CV folds), BH-FDR, top-1 train NES set evaluated out-of-sample on \texttt{test\_idx}. \\
+Weighted-KS GSEA (2005) & Exact weighted-KS ($p=1$): true phenotype-label permutation ($500$ shuffles) on \texttt{P53}+C2, plus preranked gene-set permutation ($1{,}000$ / $300$ CV) with BH-FDR. \\
 SEGS (2008) & Ontology-closed 1- and 2-term intersections (top-60 train pool), Fisher exact test + BH-FDR ($\alpha=0.25$). \\
 \bottomrule
 \end{tabular}

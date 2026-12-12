@@ -501,6 +501,17 @@ def wordification_feature_matrix(
                                 for wv in av:
                                     for wz in az:
                                         _emit(row_idx, f"{wu}__FK__{wv}__FK__{wz}")
+                            # 4-table FK cross-witems: w_u__FK__w_v__FK__w_z__FK__w_q
+                            if word_att_length >= 4:
+                                for q in fk_children.get(z, ()):
+                                    aq = per_entity_atomics.get(q, ())
+                                    if not aq:
+                                        continue
+                                    for wu in au:
+                                        for wv in av:
+                                            for wz in az:
+                                                for wq in aq:
+                                                    _emit(row_idx, f"{wu}__FK__{wv}__FK__{wz}__FK__{wq}")
 
     data = np.ones(len(rows), dtype=np.float32)
     mat = sparse.csr_matrix((data, (rows, cols)), shape=(len(target_pks), len(vocab)))

@@ -49,7 +49,8 @@ def build_stage1_dataframe(
     train_idx: np.ndarray,
     prop_method: str = "word_cross_n2_tf",
     max_hops: int = 3,
-    max_features: int = 8000,
+    max_features: Optional[int] = 8000,
+    wracc_prefilter_top: Optional[int] = None,
 ) -> Tuple[pd.DataFrame, float]:
     """Convert a RelationalDataset into a propositional binary/categorical DataFrame for Stage-2 SD.
 
@@ -59,6 +60,7 @@ def build_stage1_dataframe(
       - `word_n2_tf`: intra-row Wordification (n=2) preserving term-frequency count thresholds
       - `word_cross_n2`: cross-table Wordification (n=2) with count thresholds
       - `word_cross_n3`: cross-table Wordification (n=3) with count thresholds
+      - `word_cross_n4`: cross-table Wordification (n=4) with count thresholds
       - `featuretools_dfs`: official Featuretools Deep Feature Synthesis (COUNT, MEAN, SUM, MAX, MIN)
       - `cond_agg`: conditional relational aggregates (COUNT(cond), AVG(num | cond) — Vens/Blockeel style)
     """
@@ -77,9 +79,16 @@ def build_stage1_dataframe(
         df = pd.DataFrame(cols)
         return df, float(time.perf_counter() - t0)
 
-    if prop_method in ("word_n1_tf", "word_n2_tf", "word_cross_n2", "word_cross_n3"):
-        n_len = 1 if prop_method == "word_n1_tf" else (3 if prop_method == "word_cross_n3" else 2)
-        cross = prop_method in ("word_cross_n2", "word_cross_n3")
+    if prop_method in ("word_n1_tf", "word_n2_tf", "word_cross_n2", "word_cross_n3", "word_cross_n4"):
+        n_map = {
+            "word_n1_tf": 1,
+            "word_n2_tf": 2,
+            "word_cross_n2": 2,
+            "word_cross_n3": 3,
+            "word_cross_n4": 4,
+        }
+        n_len = n_map[prop_method]
+        cross = prop_method in ("word_cross_n2", "word_cross_n3", "word_cross_n4")
         X_sp, vocab = wordification_feature_matrix(
             dataset,
             word_att_length=n_len,
@@ -87,10 +96,25 @@ def build_stage1_dataframe(
             cross_table=cross,
             max_features=max_features,
         )
+        raw_total_feats = len(vocab)
+        # When uncapped (or very wide), compute exact sparse training WRAcc across ALL features
+        # in O(nnz) before constructing a dense DataFrame, preventing artificial cap bias AND OOM.
+        if wracc_prefilter_top is not None and raw_total_feats > wracc_prefilter_top:
+            y_all = target_df[dataset.schema.target_column].to_numpy(dtype=np.float64)
+            y_tr = y_all[train_idx]
+            yc = y_tr - y_tr.mean()
+            X_tr_bin = (X_sp[train_idx] > 0).astype(np.float64)
+            scores = np.asarray(X_tr_bin.T.dot(yc)).ravel() / max(1, len(train_idx))
+            top_j = np.argsort(-scores)[:wracc_prefilter_top]
+            X_csc = X_sp[:, top_j].tocsc()
+            sel_vocab = [vocab[int(j)] for j in top_j]
+        else:
+            X_csc = X_sp.tocsc()
+            sel_vocab = vocab
+
         # Preserve term frequencies (TF) via count thresholds >=1, >=2, >=3, >=5 when a witem repeats!
-        X_csc = X_sp.tocsc()
         cols_dict: Dict[str, np.ndarray] = {}
-        for j, name in enumerate(vocab):
+        for j, name in enumerate(sel_vocab):
             col_arr = X_csc[:, j].toarray().ravel()
             tr_col = col_arr[train_idx]
             mx = int(tr_col.max()) if len(tr_col) > 0 else 0
@@ -104,6 +128,7 @@ def build_stage1_dataframe(
                         if 5 <= mask_tr.sum() <= len(train_idx) - 5:
                             cols_dict[f"{name}__cnt_ge_{thr}"] = (col_arr >= thr).astype(np.int8)
         df = pd.DataFrame(cols_dict) if cols_dict else pd.DataFrame({"_dummy": np.zeros(n_total, dtype=np.int8)})
+        df.attrs["raw_feature_dim"] = raw_total_feats
         return df, float(time.perf_counter() - t0)
 
     if prop_method == "featuretools_dfs":
@@ -285,23 +310,33 @@ def run_official_pysubgroup(
     overlap_gamma: float = 0.5,
     max_hops: int = 3,
     use_dssd: bool = True,
+    max_features: Optional[int] = 8000,
+    wracc_prefilter_top: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Explicit two-stage `Stage 1 (Prop) -> Stage 2 (Official pysubgroup 2.0 DSSD / BeamSearch)`."""
     import pysubgroup as ps
 
-    df_all, dt_prop = build_stage1_dataframe(dataset, train_idx, prop_method=prop_method, max_hops=max_hops)
+    df_all, dt_prop = build_stage1_dataframe(
+        dataset,
+        train_idx,
+        prop_method=prop_method,
+        max_hops=max_hops,
+        max_features=max_features,
+        wracc_prefilter_top=wracc_prefilter_top,
+    )
     t_sd0 = time.perf_counter()
 
     target_df = dataset.tables[dataset.schema.target_table]
     y = target_df[dataset.schema.target_column].to_numpy(dtype=np.int64)
     y_tr, y_te = y[train_idx], y[test_idx]
-    n_feat = df_all.shape[1]
+    n_feat = int(df_all.attrs.get("raw_feature_dim", df_all.shape[1]))
+    n_df_cols = df_all.shape[1]
 
     # Pre-filter top-128 features by single-feature training WRAcc if feature matrix is wide
     X_tr_mat = df_all.iloc[train_idx].to_numpy(dtype=np.float64)
     yc = y_tr.astype(np.float64) - y_tr.mean()
     sc = (X_tr_mat * yc[:, None]).mean(axis=0)
-    keep_idx = np.argsort(sc)[::-1][: min(128, n_feat)]
+    keep_idx = np.argsort(sc)[::-1][: min(128, n_df_cols)]
     keep_cols = [df_all.columns[i] for i in keep_idx]
 
     df_tr = df_all.iloc[train_idx][keep_cols].copy().reset_index(drop=True)
@@ -367,6 +402,7 @@ def run_official_pysubgroup(
         "num_subgroups_found": len(selected_rules),
         "top1_test_wracc": wracc(y_te.astype(np.float64), top1_te.astype(np.float64)),
         "top1_test_coverage": float(top1_te.mean()),
+        "top1_test_mask": top1_te.astype(int).tolist(),
         "set_union_wracc": wracc(y_te.astype(np.float64), union_te.astype(np.float64)),
         "set_union_coverage": float(union_te.mean()),
         "mean_pairwise_jaccard": float(np.mean(pair_jacc)) if pair_jacc else 0.0,
@@ -488,6 +524,7 @@ def run_official_ssdpp(
         "num_subgroups_found": len(pos_rules_str),
         "top1_test_wracc": wracc(y_te.astype(np.float64), top1_te.astype(np.float64)),
         "top1_test_coverage": float(top1_te.mean()),
+        "top1_test_mask": top1_te.astype(int).tolist(),
         "set_union_wracc": wracc(y_te.astype(np.float64), union_te.astype(np.float64)),
         "set_union_coverage": float(union_te.mean()),
         "rules": pos_rules_str,
@@ -841,4 +878,231 @@ def run_pyg_rgcn_baseline(
         "test_wracc": wracc(ty, (tp >= 0.5).astype(np.float64)),
         "test_auroc": auroc(ty, tp),
         "test_coverage": float((tp >= 0.5).mean()),
+    }
+
+
+# ============================================================================
+# Official Baseline 7: Official Java TreeLiker (HiFi / RelF; Kuželka & Železný)
+# ============================================================================
+
+TREELIKER_JAR = REPO_ROOT / "third_party" / "python-rdm" / "rdm" / "wrappers" / "treeliker" / "bin" / "TreeLiker.jar"
+JAVA_BIN = "/opt/homebrew/opt/openjdk/bin/java" if Path("/opt/homebrew/opt/openjdk/bin/java").exists() else "java"
+
+
+def _parse_arff_binary(arff_text: str) -> Tuple[List[str], np.ndarray]:
+    """Parse TreeLiker binary ARFF output into feature names and binary matrix (N, F)."""
+    attrs: List[str] = []
+    rows: List[List[int]] = []
+    in_data = False
+    for raw_ln in arff_text.splitlines():
+        ln = raw_ln.strip()
+        if not ln or ln.startswith("%"):
+            continue
+        low = ln.lower()
+        if low.startswith("@attribute"):
+            parts = ln.split()
+            if len(parts) >= 2:
+                attrs.append(parts[1].strip("'\""))
+        elif low.startswith("@data"):
+            in_data = True
+        elif in_data:
+            vals = [v.strip() for v in ln.split(",")]
+            if len(vals) == len(attrs):
+                # Last attribute is the class label
+                rows.append([1 if v in ("+", "1", "true", "True", "yes") else 0 for v in vals[:-1]])
+    feat_names = attrs[:-1] if attrs else []
+    mat = np.asarray(rows, dtype=np.int8) if rows else np.zeros((0, len(feat_names)), dtype=np.int8)
+    return feat_names, mat
+
+
+def run_official_treeliker(
+    dataset: RelationalDataset,
+    train_idx: np.ndarray,
+    test_idx: np.ndarray,
+    algorithm: str = "hifi",
+    max_hops: int = 4,
+    max_degree: int = 5,
+    min_frequency: float = 0.05,
+    timeout_sec: int = 60,
+    java_mem: str = "3G",
+) -> Dict[str, Any]:
+    """Run Official Java TreeLiker.jar (HiFi 2008 or RelF 2011) -> Official pysubgroup 2.0 DSSD."""
+    import pysubgroup as ps
+    from sqrt_sd.data.witemizer import _build_indexes, _extract_neighborhood
+
+    t0 = time.perf_counter()
+    schema = dataset.schema
+    row_by_pk, adj = _build_indexes(dataset)
+    target_df = dataset.tables[schema.target_table]
+    target_pk_col = schema.tables[schema.target_table].primary_key
+    target_pks = target_df[target_pk_col].tolist()
+    y = target_df[schema.target_column].to_numpy(dtype=np.int64)
+
+    template_items: List[str] = []
+    seen_tmpl: set[str] = set()
+    output_types: set[str] = set()
+
+    def _add_tmpl(item: str, out_t: Optional[str] = None) -> None:
+        if out_t is not None and out_t in output_types:
+            return
+        if item not in seen_tmpl:
+            seen_tmpl.add(item)
+            template_items.append(item)
+            if out_t is not None:
+                output_types.add(out_t)
+
+    def _example_line(idx: int) -> str:
+        t_pk = target_pks[int(idx)]
+        entities, entity_edges = _extract_neighborhood(
+            schema.target_table, t_pk, adj, max_hops=max_hops
+        )
+        # Map local_eid -> (table_name, symbolic_id)
+        eid_info: Dict[int, Tuple[str, str]] = {}
+        for local_eid, (tbl, pk_v, _) in enumerate(entities):
+            eid_info[local_eid] = (tbl, f"{_sanitize_prolog_atom(tbl)}_{_sanitize_prolog_atom(str(pk_v))}")
+
+        facts: List[str] = []
+        # FK links
+        for (u, v), etype in entity_edges.items():
+            if etype != 3:  # EDGE_FK_PARENT_TO_CHILD == 3
+                continue
+            tu, su = eid_info[u]
+            tv, sv = eid_info[v]
+            t_v_clean = _sanitize_prolog_atom(tv)
+            if tu == schema.target_table:
+                pred = f"has_{t_v_clean}"
+                facts.append(f"{pred}({sv})")
+                _add_tmpl(f"{pred}(-{t_v_clean})", out_t=f"-{t_v_clean}")
+            else:
+                t_u_clean = _sanitize_prolog_atom(tu)
+                pred = f"{t_u_clean}_has_{t_v_clean}"
+                facts.append(f"{pred}({su}, {sv})")
+                _add_tmpl(f"{pred}(+{t_u_clean}, -{t_v_clean})", out_t=f"-{t_v_clean}")
+
+        # Row attributes
+        for local_eid, (tbl, pk_v, _) in enumerate(entities):
+            if tbl == schema.target_table:
+                continue
+            t_clean = _sanitize_prolog_atom(tbl)
+            s_id = eid_info[local_eid][1]
+            spec = schema.tables[tbl]
+            row = row_by_pk[tbl][pk_v]
+            for col in spec.feature_columns:
+                val = row[col]
+                if val is None or (isinstance(val, float) and np.isnan(val)):
+                    continue
+                c_clean = _sanitize_prolog_atom(col)
+                v_clean = _sanitize_prolog_atom(str(val))
+                pred = f"{t_clean}_{c_clean}"
+                facts.append(f"{pred}({s_id}, {v_clean})")
+                _add_tmpl(f"{pred}(+{t_clean}, #{t_clean}_{c_clean})")
+
+        lbl = "pos" if int(y[int(idx)]) == 1 else "neg"
+        return f"{lbl} " + ", ".join(facts) if facts else lbl
+
+    tr_lines = [_example_line(i) for i in train_idx]
+    te_lines = [_example_line(i) for i in test_idx]
+    tmpl_str = "[" + ", ".join(template_items) + "]"
+
+    with tempfile.TemporaryDirectory(prefix="treeliker_run_") as tmp:
+        td = Path(tmp)
+        (td / "train.txt").write_text("\n".join(tr_lines) + "\n", encoding="utf-8")
+        (td / "test.txt").write_text("\n".join(te_lines) + "\n", encoding="utf-8")
+        batch_lines = [
+            "set(output_type, train_test)",
+            "set(train_set, 'train.txt')",
+            "set(test_set, 'test.txt')",
+            f"set(algorithm, {algorithm})",
+            f"set(template, {tmpl_str})",
+            f"set(max_degree, {max_degree})",
+            f"set(min_frequency, {min_frequency})",
+            "set(output, conversion)",
+            "work(yes)",
+        ]
+        (td / "run.treeliker").write_text("\n".join(batch_lines) + "\n", encoding="utf-8")
+        try:
+            cp = subprocess.run(
+                [JAVA_BIN, f"-Xmx{java_mem}", "-cp", str(TREELIKER_JAR),
+                 "ida.ilp.treeLiker.TreeLikerMain", "-batch", "run.treeliker"],
+                cwd=str(td),
+                capture_output=True,
+                text=True,
+                timeout=timeout_sec,
+            )
+            tr_arff_p = td / "conversion" / "train.arff"
+            te_arff_p = td / "conversion" / "test.arff"
+            if not tr_arff_p.exists() or not te_arff_p.exists():
+                return {
+                    "backend": f"official_treeliker_{algorithm}",
+                    "status": "error",
+                    "stderr": (cp.stderr or cp.stdout)[-300:],
+                    "prop_feature_dim": 0,
+                    "top1_test_wracc": 0.0,
+                    "total_time_sec": round(time.perf_counter() - t0, 3),
+                }
+            feat_names, X_tr = _parse_arff_binary(tr_arff_p.read_text(encoding="utf-8"))
+            _, X_te = _parse_arff_binary(te_arff_p.read_text(encoding="utf-8"))
+        except subprocess.TimeoutExpired:
+            return {
+                "backend": f"official_treeliker_{algorithm}",
+                "status": "timeout",
+                "prop_feature_dim": 0,
+                "top1_test_wracc": 0.0,
+                "total_time_sec": float(timeout_sec),
+            }
+
+    dt_prop = float(time.perf_counter() - t0)
+    n_feat = X_tr.shape[1]
+    if n_feat == 0 or len(X_tr) != len(train_idx) or len(X_te) != len(test_idx):
+        return {
+            "backend": f"official_treeliker_{algorithm}",
+            "status": "empty",
+            "prop_feature_dim": int(n_feat),
+            "top1_test_wracc": 0.0,
+            "total_time_sec": round(dt_prop, 3),
+        }
+
+    # Stage 2: Official pysubgroup 2.0 DSSD over TreeLiker features
+    y_tr, y_te = y[train_idx], y[test_idx]
+    yc = y_tr.astype(np.float64) - y_tr.mean()
+    sc = (X_tr.astype(np.float64) * yc[:, None]).mean(axis=0)
+    keep = np.argsort(-sc)[: min(128, n_feat)]
+    cols = [f"tl_{j}" for j in keep]
+    df_tr = pd.DataFrame(X_tr[:, keep], columns=cols)
+    df_tr["__y__"] = y_tr
+    df_te = pd.DataFrame(X_te[:, keep], columns=cols)
+
+    conds = [ps.Condition(c, "eq", 1) for c in cols]
+    target = ps.BinaryTarget().fit(df_tr, "__y__", 1)
+    task = ps.SubgroupDiscoveryTask(df_tr, target, conds, qf=ps.WRAccQF(), result_set_size=3, depth=2)
+    res_list = ps.DSSD(selection="cover", beam_width=12, alpha=0.5).execute(task)
+
+    top1_te = np.zeros(len(test_idx), dtype=bool)
+    rules_out: List[str] = []
+    for _sc, rule in res_list:
+        rc = getattr(rule, "conditions", None) or getattr(rule, "selectors", None) or []
+        if not rc:
+            continue
+        m = np.ones(len(test_idx), dtype=bool)
+        parts: List[str] = []
+        for cond in rc:
+            f = getattr(cond, "feature", getattr(cond, "attribute_name", None))
+            v = getattr(cond, "value", getattr(cond, "attribute_value", 1))
+            if f in df_te.columns:
+                m &= (df_te[f].to_numpy() == v)
+                orig_j = int(f.split("_")[1])
+                parts.append(feat_names[orig_j] if orig_j < len(feat_names) else f)
+        if not rules_out:
+            top1_te = m
+        rules_out.append(" AND ".join(parts))
+
+    return {
+        "backend": f"official_treeliker_{algorithm}",
+        "status": "ok",
+        "prop_feature_dim": int(n_feat),
+        "prop_time_sec": round(dt_prop, 3),
+        "total_time_sec": round(time.perf_counter() - t0, 3),
+        "top1_test_wracc": wracc(y_te.astype(np.float64), top1_te.astype(np.float64)),
+        "top1_test_coverage": float(top1_te.mean()),
+        "rules": rules_out,
     }
