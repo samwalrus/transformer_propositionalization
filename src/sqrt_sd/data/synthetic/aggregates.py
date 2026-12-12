@@ -33,9 +33,14 @@ def generate_aggregate_count_benchmark(
     prevalence: float = 0.25,
     n_orders: int = 8,
     min_count_pos: int = 3,
+    variable_cardinality: bool = True,
     seed: int = 42,
 ) -> RelationalDataset:
-    """2-table benchmark (`accounts` -> `orders`) where target requires COUNT >= 3 matching rows."""
+    """2-table benchmark (`accounts` -> `orders`) where target requires COUNT >= 3 matching rows.
+
+    When `variable_cardinality=True` (default), each account has a variable number of child
+    orders drawn from Uniform[5, 15], so COUNT >= 3 is genuinely distinct from proportion/AVG!
+    """
     rng = np.random.default_rng(seed)
     n_pos = int(round(n_entities * prevalence))
     is_sub = np.zeros(n_entities, dtype=bool)
@@ -54,19 +59,18 @@ def generate_aggregate_count_benchmark(
     oid = 0
     for aid in range(n_entities):
         pos = bool(is_sub[aid])
-        # Positives: 3..5 matching (wire, flagged) orders; Hard negatives: 1..2 matching orders!
-        # Plus extra unlinked `wire` and `flagged` rows on negatives so unigram counts match closely.
-        n_match = int(rng.integers(min_count_pos, min_count_pos + 3)) if pos else int(rng.integers(1, min_count_pos))
-        perm = rng.permutation(n_orders)
+        # Variable child cardinality makes COUNT(wire & flagged) >= 3 strictly distinct from AVG/rate!
+        n_ord = int(rng.integers(5, 16)) if variable_cardinality else n_orders
+        n_match = int(rng.integers(min_count_pos, min(n_ord, min_count_pos + 3))) if pos else int(rng.integers(1, min_count_pos))
+        perm = rng.permutation(n_ord)
         match_slots = set(perm[:n_match].tolist())
-        # On negatives, place compensating split (wire, ok) + (card, flagged) pairs so marginal
-        # counts of `wire` and `flagged` are identical (~4 each) across positives and negatives!
+        # Place compensating split (wire, ok) + (card, flagged) pairs on negatives so unigram counts match
         rem = [int(i) for i in perm[n_match:]]
         extra_needed = max(0, 4 - n_match)
         wire_only_slots = set(rem[: min(extra_needed, len(rem) // 2)])
         flag_only_slots = set(rem[len(rem) // 2 : len(rem) // 2 + min(extra_needed, len(rem) - len(rem) // 2)])
 
-        for j in range(n_orders):
+        for j in range(n_ord):
             if j in match_slots:
                 ch, st = "wire", "flagged"
             elif j in wire_only_slots:

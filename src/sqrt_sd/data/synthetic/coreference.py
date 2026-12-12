@@ -337,3 +337,133 @@ def generate_coreference_benchmark(
     dataset = RelationalDataset(schema=schema, tables=tables)
     dataset.validate()
     return dataset
+
+
+def generate_coref_3way_benchmark(
+    n_entities: int = 2000,
+    prevalence: float = 0.25,
+    n_distractor_attrs: int = 4,
+    label_noise: float = 0.0,
+    seed: int = 42,
+) -> RelationalDataset:
+    """True 3-way hard-negative 4-table benchmark (`target -> relatives -> workplaces -> projects`).
+
+    Positives have a SINGLE linked chain (r -> w -> p) with (mother, oncology, genomics), plus
+    two extra compensating branches so marginal frequencies of every atomic and pairwise n=2
+    cross-table witem (`mother__FK__oncology`, `oncology__FK__genomics`, `mother`, `genomics`)
+    match identically between positives and hard negatives!
+
+    As a result, ALL pairwise n=2 cross-table propositionalizers (and conjunctions thereof)
+    have zero theoretical WRAcc, genuinely requiring 3-way relational composition (n=3 or GNN/RelSQ).
+    """
+    rng = np.random.default_rng(seed)
+    n_pos = int(round(n_entities * prevalence))
+    is_subgroup = np.zeros(n_entities, dtype=bool)
+    is_subgroup[rng.choice(n_entities, size=n_pos, replace=False)] = True
+
+    y = is_subgroup.astype(np.int64).copy()
+    if label_noise > 0.0:
+        flip = rng.random(n_entities) < label_noise
+        y[flip] = 1 - y[flip]
+
+    target_df = pd.DataFrame(
+        {
+            "target_id": np.arange(n_entities, dtype=np.int64),
+            "y": y,
+            "is_subgroup": is_subgroup.astype(np.int64),
+        }
+    )
+
+    rel_rows: List[Dict[str, object]] = []
+    work_rows: List[Dict[str, object]] = []
+    proj_rows: List[Dict[str, object]] = []
+    rid = wid = pid = 0
+
+    for tid in range(n_entities):
+        pos = bool(is_subgroup[tid])
+        # Exact inclusion-exclusion 8-branch design:
+        #   - Identical branch count (8 vs 8)
+        #   - Identical 1-gram counts: mother=3, oncology=3, genomics=3
+        #   - Identical 2-gram cross-table counts: (mother^oncology)=1, (oncology^genomics)=1, (mother^genomics)=1
+        #   - ALL 4 background-only combinations present in BOTH positives and negatives (zero negative shortcut!)
+        #   - ONLY differs on the 3-way linked chain (mother ^ oncology ^ genomics): 1 vs 0!
+        common_4 = [
+            ("mother", str(rng.choice(_DEPTS_BG)), str(rng.choice(_DOMAINS_BG))),
+            (str(rng.choice(_ROLES_BG)), "oncology", str(rng.choice(_DOMAINS_BG))),
+            (str(rng.choice(_ROLES_BG)), str(rng.choice(_DEPTS_BG)), "genomics"),
+            (str(rng.choice(_ROLES_BG)), str(rng.choice(_DEPTS_BG)), str(rng.choice(_DOMAINS_BG))),
+        ]
+        if pos:
+            extra_4 = [
+                ("mother", "oncology", "genomics"),
+                ("mother", str(rng.choice(_DEPTS_BG)), str(rng.choice(_DOMAINS_BG))),
+                (str(rng.choice(_ROLES_BG)), "oncology", str(rng.choice(_DOMAINS_BG))),
+                (str(rng.choice(_ROLES_BG)), str(rng.choice(_DEPTS_BG)), "genomics"),
+            ]
+        else:
+            extra_4 = [
+                ("mother", "oncology", str(rng.choice(_DOMAINS_BG))),
+                (str(rng.choice(_ROLES_BG)), "oncology", "genomics"),
+                ("mother", str(rng.choice(_DEPTS_BG)), "genomics"),
+                (str(rng.choice(_ROLES_BG)), str(rng.choice(_DEPTS_BG)), str(rng.choice(_DOMAINS_BG))),
+            ]
+        branches = common_4 + extra_4
+        perm = rng.permutation(8)
+        for idx in perm:
+            role, dept, dom = branches[int(idx)]
+            rel_rows.append({"rel_id": rid, "target_id": tid, "role": role})
+            work_rows.append({"work_id": wid, "rel_id": rid, "dept": dept})
+            proj_rows.append({"proj_id": pid, "work_id": wid, "domain": dom})
+            rid += 1
+            wid += 1
+            pid += 1
+
+    rel_dcols = _add_distractor_columns(rel_rows, n_distractor_attrs, "rel", rng)
+    work_dcols = _add_distractor_columns(work_rows, n_distractor_attrs, "work", rng)
+    proj_dcols = _add_distractor_columns(proj_rows, n_distractor_attrs, "proj", rng)
+
+    tables: Dict[str, pd.DataFrame] = {
+        "target": target_df,
+        "relatives": pd.DataFrame(rel_rows),
+        "workplaces": pd.DataFrame(work_rows),
+        "projects": pd.DataFrame(proj_rows),
+    }
+    table_specs: Dict[str, TableSpec] = {
+        "target": TableSpec(name="target", primary_key="target_id", feature_columns=[]),
+        "relatives": TableSpec(name="relatives", primary_key="rel_id", feature_columns=["role"] + rel_dcols),
+        "workplaces": TableSpec(name="workplaces", primary_key="work_id", feature_columns=["dept"] + work_dcols),
+        "projects": TableSpec(name="projects", primary_key="proj_id", feature_columns=["domain"] + proj_dcols),
+    }
+    fks = [
+        ForeignKey(child_table="relatives", child_col="target_id", parent_table="target", parent_col="target_id", relation_name="has_relative"),
+        ForeignKey(child_table="workplaces", child_col="rel_id", parent_table="relatives", parent_col="rel_id", relation_name="works_at"),
+        ForeignKey(child_table="projects", child_col="work_id", parent_table="workplaces", parent_col="work_id", relation_name="runs_project"),
+    ]
+    gt_witems = [
+        format_atomic_witem("relatives", "role", "mother"),
+        format_atomic_witem("workplaces", "dept", "oncology"),
+        format_atomic_witem("projects", "domain", "genomics"),
+    ]
+    schema = DatasetSchema(
+        name="coref_3way",
+        task_type="classification",
+        target_table="target",
+        target_column="y",
+        subgroup_column="is_subgroup",
+        tables=table_specs,
+        foreign_keys=fks,
+        ground_truth={
+            "benchmark": "coref_3way",
+            "depth": 3,
+            "prevalence": prevalence,
+            "n_children": 4,
+            "n_distractor_attrs": n_distractor_attrs,
+            "label_noise": label_noise,
+            "seed": seed,
+            "rule": "exists r, w, p: relatives.role(r)=mother AND works_at(r, w) AND workplaces.dept(w)=oncology AND runs_project(w, p) AND projects.domain(p)=genomics",
+            "true_witems": gt_witems,
+        },
+    )
+    dataset = RelationalDataset(schema=schema, tables=tables)
+    dataset.validate()
+    return dataset

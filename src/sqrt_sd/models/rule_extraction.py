@@ -483,8 +483,9 @@ def _extract_witness_lgg_clause(
         return None
 
     witness_weights = cross_k if cross_k is not None else rollout_k
-    witness_chains: List[List[Tuple[int, str, List[str]]]] = []
-    hop_edge_counts: List[Dict[int, int]] = [defaultdict(int) for _ in range(max_chain_hops)]
+    # Each witness tree node: (eid, table_name, witems_list, parent_hop_idx, edge_type_from_parent)
+    witness_chains: List[List[Tuple[int, str, List[str], int, int]]] = []
+    hop_edge_counts: List[Dict[Tuple[int, int], int]] = [defaultdict(int) for _ in range(max_chain_hops)]
     hop_table_counts: List[Dict[str, int]] = [defaultdict(int) for _ in range(max_chain_hops)]
 
     for idx in act_indices:
@@ -516,82 +517,89 @@ def _extract_witness_lgg_clause(
         else:
             e0 = max(ent_mass_roll.keys(), key=lambda e: ent_mass_roll[e])
         tbl0 = _parse_witem(ent_toks[e0][0])[0]
-        chain: List[Tuple[int, str, List[str]]] = [(e0, tbl0, ent_toks[e0])]
+        chain: List[Tuple[int, str, List[str], int, int]] = [(e0, tbl0, ent_toks[e0], -1, 0)]
         hop_table_counts[0][tbl0] += 1
 
+        # Greedy connected witness TREE expansion (Prim-style): at each step pick the
+        # highest-rollout unvisited entity FK-linked to ANY already-visited tree node.
+        # This handles both linear chains AND middle-anchor trees (e.g., rel <- work -> proj)!
         visited = {e0}
-        cur_e = e0
         for hop in range(1, max_chain_hops):
-            p_cur = ent_pos[cur_e]
             best_nxt = None
             best_score = -1.0
+            best_parent_hop = 0
             best_etype = 0
-            for cand_e, p_cand in ent_pos.items():
-                if cand_e in visited:
-                    continue
-                et = int(edges[p_cur, p_cand])
-                if et in (EDGE_FK_PARENT_TO_CHILD, EDGE_FK_CHILD_TO_PARENT):
-                    if ent_mass_roll[cand_e] > best_score:
-                        best_score = ent_mass_roll[cand_e]
-                        best_nxt = cand_e
-                        best_etype = et
+            for p_hop, (p_eid, _, _, _, _) in enumerate(chain):
+                p_cur = ent_pos[p_eid]
+                for cand_e, p_cand in ent_pos.items():
+                    if cand_e in visited:
+                        continue
+                    et = int(edges[p_cur, p_cand])
+                    if et in (EDGE_FK_PARENT_TO_CHILD, EDGE_FK_CHILD_TO_PARENT):
+                        if ent_mass_roll[cand_e] > best_score:
+                            best_score = ent_mass_roll[cand_e]
+                            best_nxt = cand_e
+                            best_parent_hop = p_hop
+                            best_etype = et
             if best_nxt is None:
                 break
             tbl_n = _parse_witem(ent_toks[best_nxt][0])[0]
-            chain.append((best_nxt, tbl_n, ent_toks[best_nxt]))
+            chain.append((best_nxt, tbl_n, ent_toks[best_nxt], best_parent_hop, best_etype))
             hop_table_counts[hop][tbl_n] += 1
-            hop_edge_counts[hop][best_etype] += 1
+            hop_edge_counts[hop][(best_parent_hop, best_etype)] += 1
             visited.add(best_nxt)
-            cur_e = best_nxt
 
         witness_chains.append(chain)
 
     if not witness_chains:
         return None
 
-    def _build_lgg_from_chains(sub_chains: List[List[Tuple[int, str, List[str]]]]) -> Optional[RelationalClause]:
+    def _build_lgg_from_chains(sub_chains: List[List[Tuple[int, str, List[str], int, int]]]) -> Optional[RelationalClause]:
+        """Align witness trees by canonical table role (not arbitrary BFS discovery order!)."""
         n_c = len(sub_chains)
         if n_c == 0:
             return None
-        htc: List[Dict[str, int]] = [defaultdict(int) for _ in range(max_chain_hops)]
+
+        # Aggregate per-table occurrence counts, witems, and FK edges between tables
+        tbl_presence: Dict[str, int] = defaultdict(int)
+        tbl_witems: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
+        edge_counts: Dict[Tuple[str, str, int], int] = defaultdict(int)
+
         for ch in sub_chains:
-            for h, (_, th, _) in enumerate(ch):
-                if h < max_chain_hops:
-                    htc[h][th] += 1
+            seen_tbls_in_ch: set[str] = set()
+            hop_tbls = [node[1] for node in ch]
+            for h, (_, th, wlist, ph, et) in enumerate(ch):
+                if th in seen_tbls_in_ch:
+                    continue
+                seen_tbls_in_ch.add(th)
+                tbl_presence[th] += 1
+                for w in set(wlist):
+                    tbl_witems[th][w] += 1
+                if h > 0 and 0 <= ph < len(hop_tbls) and hop_tbls[ph] != th:
+                    edge_counts[(hop_tbls[ph], th, et)] += 1
+
+        # Keep tables present in >= 50% of witness trees, ordered by presence then name
+        kept_tbls = [t for t, cnt in sorted(tbl_presence.items(), key=lambda kv: (-kv[1], kv[0])) if cnt / n_c >= 0.5]
+        if not kept_tbls:
+            return None
 
         variables: List[str] = []
         var_tables: Dict[str, str] = {}
+        tbl_to_var: Dict[str, str] = {}
         atom_literals: List[Tuple[str, str, str, str, str]] = []
         fk_links: List[Tuple[str, str, int]] = []
         table_counters: Dict[str, int] = defaultdict(int)
-        hop_vars: List[Optional[str]] = []
 
-        for hop in range(max_chain_hops):
-            if not htc[hop]:
-                break
-            dom_tbl, dom_cnt = max(htc[hop].items(), key=lambda kv: kv[1])
-            if dom_cnt / n_c < 0.5:
-                break
-
-            witem_counts: Dict[str, int] = defaultdict(int)
-            n_hop_matched = 0
-            for ch in sub_chains:
-                if hop < len(ch) and ch[hop][1] == dom_tbl:
-                    n_hop_matched += 1
-                    for w in set(ch[hop][2]):
-                        witem_counts[w] += 1
-            if n_hop_matched == 0:
-                break
-
+        for dom_tbl in kept_tbls:
+            n_t = tbl_presence[dom_tbl]
             kept = [
-                (w, cnt / n_hop_matched)
-                for w, cnt in witem_counts.items()
-                if (cnt / n_hop_matched) >= min_support
+                (w, cnt / n_t)
+                for w, cnt in tbl_witems[dom_tbl].items()
+                if (cnt / n_t) >= min_support
             ]
             kept.sort(key=lambda kv: (-kv[1], kv[0]))
             kept = kept[:max_literals_per_var]
             if not kept:
-                hop_vars.append(None)
                 continue
 
             table_counters[dom_tbl] += 1
@@ -601,15 +609,20 @@ def _extract_witness_lgg_clause(
                 vname = f"{dom_tbl[:3].lower()}{table_counters[dom_tbl]}"
             variables.append(vname)
             var_tables[vname] = dom_tbl
-            hop_vars.append(vname)
+            tbl_to_var[dom_tbl] = vname
 
             for w, _ in kept:
                 tbl, col, val = _parse_witem(w)
                 atom_literals.append((vname, tbl, col, val, w))
 
-            if hop > 0 and hop_vars[hop - 1] is not None and hop_edge_counts[hop]:
-                dom_edge = max(hop_edge_counts[hop].items(), key=lambda kv: kv[1])[0]
-                fk_links.append((hop_vars[hop - 1], vname, dom_edge))
+        # Reconstruct spanning tree of FK links between kept table variables
+        used_pairs: set[Tuple[str, str]] = set()
+        for (t_src, t_dst, et), cnt in sorted(edge_counts.items(), key=lambda kv: -kv[1]):
+            if t_src in tbl_to_var and t_dst in tbl_to_var and cnt / n_c >= 0.3:
+                pair = tuple(sorted((t_src, t_dst)))
+                if pair not in used_pairs:
+                    used_pairs.add(pair)
+                    fk_links.append((tbl_to_var[t_src], tbl_to_var[t_dst], et))
 
         if not atom_literals:
             return None
@@ -620,10 +633,15 @@ def _extract_witness_lgg_clause(
             fk_links=fk_links,
         )
 
+    # Candidate 0: Table-aligned LGG across ALL witness trees (invariant to which table e0 anchored on!)
+    candidate_clauses: List[RelationalClause] = []
+    all_cl = _build_lgg_from_chains(witness_chains)
+    if all_cl is not None:
+        candidate_clauses.append(all_cl)
+
     # Candidate anchored clusters on e_0* (top enriched witems with >= 12% witness support)
     dom_tbl0, _ = max(hop_table_counts[0].items(), key=lambda kv: kv[1])
     chains_t0 = [ch for ch in witness_chains if ch[0][1] == dom_tbl0]
-    candidate_clauses: List[RelationalClause] = []
 
     base_cl = _build_lgg_from_chains(chains_t0)
     if base_cl is not None:

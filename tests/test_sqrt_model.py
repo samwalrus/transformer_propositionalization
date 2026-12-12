@@ -392,3 +392,68 @@ def test_explicit_prop_dssd_ssdpp_and_metagol_ilp() -> None:
     if mg["status"] == "ok":
         assert mg["test_wracc"] > 0.10
         assert "target(" in mg["program"]
+
+
+def test_coref_3way_inclusion_exclusion_and_var_cardinality_aggregates() -> None:
+    """Verify shortcut-free 3-way co-ref zero Cross2 signal & variable-cardinality COUNT."""
+    from sqrt_sd.baselines.official_baselines import (
+        run_official_pysubgroup,
+        run_pyg_rgcn_baseline,
+    )
+    from sqrt_sd.data.synthetic.aggregates import generate_aggregate_count_benchmark
+    from sqrt_sd.data.synthetic.coreference import generate_coref_3way_benchmark
+    from sqrt_sd.models.aggregate_rule_extraction import extract_and_evaluate_hard_rule
+
+    # 1. Inclusion-exclusion 3-way co-ref: Cross2->DSSD must get ~0 WRAcc
+    ds3 = generate_coref_3way_benchmark(n_entities=200, n_distractor_attrs=1, seed=42)
+    tr = np.arange(140, dtype=np.int64)
+    te = np.arange(140, 200, dtype=np.int64)
+    res_x2 = run_official_pysubgroup(ds3, tr, te, prop_method="word_cross_n2", num_subgroups=2)
+    assert abs(res_x2["top1_test_wracc"]) < 0.08
+
+    # 2. Variable-cardinality COUNT: child counts must truly vary across entities,
+    #    and executable conditional-aggregate Prolog extractor recovers exact rule
+    ds_cnt = generate_aggregate_count_benchmark(
+        n_entities=160, variable_cardinality=True, seed=7
+    )
+    counts_per_acct = ds_cnt.tables["orders"].groupby("account_id").size()
+    assert counts_per_acct.nunique() > 3
+
+    tr2 = np.arange(120, dtype=np.int64)
+    te2 = np.arange(120, 160, dtype=np.int64)
+    res_ca = run_official_pysubgroup(ds_cnt, tr2, te2, prop_method="cond_agg", num_subgroups=2)
+    assert res_ca["top1_test_wracc"] > 0.12
+
+    ser_cnt = serialize_relational_dataset(ds_cnt, max_hops=2)
+    y_all = ds_cnt.tables["accounts"]["y"].to_numpy().astype(np.float32)
+    # Give oracle soft predictions + attention on true order witems to test extractor end-to-end
+    rollout = np.zeros((len(y_all), 1, ser_cnt.token_ids.shape[1]), dtype=np.float32)
+    w_ids = {
+        ser_cnt.vocab.index("orders__channel__wire"),
+        ser_cnt.vocab.index("orders__status__flagged"),
+    }
+    for i in range(len(y_all)):
+        hits = np.isin(ser_cnt.token_ids[i], list(w_ids))
+        rollout[i, 0, hits] = 1.0 / max(1, int(hits.sum()))
+    tr_out = {"memberships": y_all[tr2, None], "rollout_attn": rollout[tr2]}
+    te_out = {"memberships": y_all[te2, None], "rollout_attn": rollout[te2]}
+    hard = extract_and_evaluate_hard_rule(
+        ds_cnt,
+        ser_cnt,
+        tr2,
+        te2,
+        tr_out,
+        te_out,
+        slot=0,
+        allow_aggregates=True,
+    )
+    assert hard.rule_type == "cond_count"
+    assert "aggregate_all(count," in hard.prolog
+    assert hard.test_wracc > 0.15
+
+    # 3. Official PyG R-GCN smoke test
+    rgcn = run_pyg_rgcn_baseline(
+        ser_cnt, tr2[:90], tr2[90:], te2, hidden_dim=16, num_layers=2, epochs=5, seed=7
+    )
+    assert rgcn["backend"] == "official_pyg_rgcn"
+    assert np.isfinite(rgcn["test_wracc"])

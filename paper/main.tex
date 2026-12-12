@@ -2,13 +2,16 @@
 
 \usepackage[T1]{fontenc}
 \usepackage{graphicx}
-\usepackage{amsmath,amssymb}
+\usepackage{amsmath,amssymb,amsfonts}
 \usepackage{booktabs}
 \usepackage{multirow}
-\usepackage{microtype}
 \usepackage{xcolor}
 \usepackage{hyperref}
 \usepackage{listings}
+\usepackage{enumitem}
+\usepackage{array}
+\usepackage{microtype}
+\emergencystretch=1.8em
 
 \hypersetup{
   colorlinks=true,
@@ -20,26 +23,25 @@
 \lstset{
   basicstyle=\ttfamily\footnotesize,
   breaklines=true,
-  breakatwhitespace=true,
+  columns=fullflexible,
   frame=single,
-  framesep=5pt,
-  aboveskip=6pt,
-  belowskip=6pt,
-  backgroundcolor=\color{gray!6},
-  rulecolor=\color{gray!35}
+  framesep=4pt,
+  rulecolor=\color{black!25},
+  backgroundcolor=\color{black!2},
+  xleftmargin=4pt,
+  xrightmargin=4pt
 }
 
-\newcommand{\SQRT}{\textsc{SQRT}}
-\newcommand{\WRAcc}{\operatorname{WRAcc}}
-\newcommand{\Entmax}{\alpha\text{-}\operatorname{Entmax}}
-\newcommand{\ind}[1]{\mathbb{I}\!\left[#1\right]}
-\newcommand{\R}{\mathbb{R}}
-\newcommand{\code}[1]{\texttt{\footnotesize\allowbreak #1}}
+\newcommand{\WRAcc}{\mathrm{WRAcc}}
+\newcommand{\Entmax}{\alpha\text{-}\mathrm{Entmax}}
+\newcommand{\RelSQ}{\textsc{RelSQ}}
 
 \begin{document}
 
-\title{Soft Predicate Invention: Relational Subgroup Discovery via Sparse Attention over Atomic Witems}
-\titlerunning{Soft Predicate Invention with SQRT}
+\title{Schema-Masked Attention for Relational Subgroup Discovery:\\
+Hard-Rule Evaluation Against Official Propositionalization, ILP, and Graph Baselines}
+
+\titlerunning{Schema-Masked Attention for Relational Subgroup Discovery (\RelSQ)}
 
 \author{Samuel R. Neaves\orcidID{0000-0002-4064-3794}}
 \authorrunning{S. R. Neaves}
@@ -48,730 +50,708 @@
 \maketitle
 
 \begin{abstract}
-Relational subgroup discovery (RSD) and Exceptional Model Mining (EMM) are supervised descriptive learning tasks: given labeled target instances linked across multiple database tables, the goal is to find short, human-readable rules describing subpopulations whose target rate---or whose behavior under a chosen model class such as correlation or linear regression---stands out from the overall dataset. Ideally, each discovered subgroup is expressed as a Prolog rule whose head acts as an invented predicate, such as \code{subgroup\_1(X) :- has\_relatives(X, R1), relatives\_role(R1, mother), relatives\_occupation(R1, doctor).}
+Relational Subgroup Discovery (SD) aims to find concise, interpretable descriptions of subsets of target entities whose target distribution deviates from the population baseline across multi-table schemas. Traditional pipelines decouple the problem into two stages: propositionalization (e.g., Wordification, RSD, RELAGGS) flattens linked tables into a single feature matrix, and a propositional subgroup miner (e.g., DSSD, SSD++) searches over the resulting columns. Flattening before relational composition either drops entity co-reference (when atomic $n=1$ tokens are used) or incurs combinatorial feature growth (when $n \ge 2$ compound join features are materialized). We investigate \RelSQ{} (\emph{Relational Subgroup-Query Transformer}), an end-to-end schema-masked Transformer operating over entity-indexed atomic tokens, paired with a hybrid existential/aggregate pooling head and deterministic post-hoc extraction of executable Prolog clauses---covering both multi-table existential conjunctions and conditional \texttt{COUNT}/\texttt{AVG} aggregates. We provide a formal analysis establishing both why pre-join atomic bags collapse co-reference and why $L$-layer 1-hop schema-masked attention has linear-$L$ hop reach (contrasting with binary-matrix composition in Metagol). Empirically, we conduct a rigorous evaluation against \emph{official upstream implementations} of Popper~5.0 (\texttt{--noisy} MaxSynth), Metagol, RuleList (SSD++), \texttt{pysubgroup}~2.0 (DSSD and EMM), and PyTorch Geometric R-GCN, across 10-seed controlled benchmarks, 11 real and puzzle datasets including two multi-table tasks from RelBench \texttt{rel-f1} (up to $N=4{,}000$ rows across 6 tables), DFD-validated Exceptional Model Mining, and isolated-subprocess OS peak memory profiling. Scoring \RelSQ{} strictly on its extracted hard Prolog rules---separately from black-box classifier ceilings---reveals a nuanced, realistic picture: \RelSQ{} matches or outperforms single-rule propositional baselines on large noisy multi-table tasks (notably RelBench \texttt{rel-f1} DNF and large-$N$ probabilistic cohorts), while exhibiting clear, quantifiable weaknesses in CPU runtime, quadratic $O(M^2)$ fan-out memory, 3-way parity optimization saddles, and disjunctive single-table tasks where official SSD++ and R-GCN remain superior.
 
-Traditional propositionalization bridges relational databases and flat learners, yet faces an enduring trade-off. Symbolic methods (LINUS, WARMR/Aleph, RSD, TreeLiker, RELAGGS, and multi-table Wordification) preserve explicit variable binding or aggregate statistics, but generating compound features across wide, multi-table schemas causes combinatorial blowup in both table width and table depth. Conversely, bag-of-witems embeddings such as PropStar scale linearly in vocabulary size, yet discard entity identity and fail whenever two attributes must hold on the \emph{same} linked record.
-
-We bridge these paradigms by observing that an encoder-only Transformer over \emph{entity-indexed atomic witems} performs differentiable dyadic predicate invention analogous to Metagol's Chain metarule. We introduce the \textbf{Sparse Subgroup-Query Relational Transformer (\SQRT{})}, combining strict schema-masked self-attention, multi-quantifier pooling (monotone existential $\exists$ pooling plus gated conditional \code{AVG} and \code{COUNT}/\code{SUM} aggregates), differentiable scientific language bias (nuisance orthogonality and soft actionability costs), general EMM objectives (Correlation and Regression-Slope EMM), Prolog rule extraction, and Minimum Description Length (MDL) stopping. Across eight synthetic stress tests, ten real-world datasets (classic ILP, RDM, Popper, SSD++/DSSD, and Windsor Housing EMM), and head-to-head comparisons against propositionalizers (intra-row/cross-table Wordification, RELAGGS, RSD/TreeLiker, PropStar), explicit two-stage \code{Propositionalization $\to$ DSSD} and \code{Propositionalization $\to$ SSD++}, and first-order ILP (real SWI-Prolog Metagol and noise-tolerant Popper-ILP), \SQRT{} avoids a $150{,}000+$-feature multi-table blowup, solves conditional relational aggregates where baselines sit at chance, outperforms explicit two-stage DSSD/SSD++ and ILP on 6 of 8 real benchmarks, and outperforms Wordification by $2.2\times\text{--}7.8\times$ on out-of-sample Windsor Housing Correlation EMM.
-
-\keywords{Relational Subgroup Discovery \and Exceptional Model Mining \and Propositionalization \and Wordification \and Predicate Invention \and Complex Aggregates.}
+\keywords{Subgroup Discovery \and Relational Learning \and Propositionalization \and Inductive Logic Programming \and Schema-Masked Attention \and Exceptional Model Mining}
 \end{abstract}
 
 % ============================================================================
 \section{Introduction}
 \label{sec:intro}
 
-In scientific and clinical analysis, accurately predicting labels for every individual is often less illuminating than \emph{characterizing} coherent subpopulations whose behavior differs markedly from the population as a whole. Subgroup discovery (SD) and Exceptional Model Mining (EMM)~\cite{lavrac2004cn2sd,leman2008emm,atzmueller2015subgroup,duivesteijn2016emm} formalize this goal as \emph{supervised descriptive induction}.
+Many scientific and analytical problems are poorly served by global black-box prediction alone. Consider a clinician studying treatment non-responders across linked patient, lab, and prescription tables, or a motorsport analyst examining which pre-race driver and constructor histories lead to unusually high retirement rates. In these settings, the primary goal is not merely to separate every instance globally, but to \emph{characterize} a coherent, human-auditable subpopulation whose target behaviour departs substantially from the overall population.
 
-\subsection{Subgroup Discovery and EMM as Machine Learning Tasks}
+\subsection{Subgroup Discovery in the Machine Learning Landscape}
+\label{sec:sd-landscape}
 
-To position our contribution clearly, it helps to contrast Subgroup Discovery and EMM with the two most familiar machine learning paradigms---Classification and Clustering (Table~\ref{tab:ml_tasks}):
-\begin{itemize}
-  \item \textbf{Classification (supervised, global, predictive):} Uses instance labels $y$ to learn a global decision boundary partitioning the entire input space so that future labels can be predicted accurately. A complex ensemble or deep network may classify well without yielding a simple description of any particular cohort.
-  \item \textbf{Clustering (unsupervised, global, descriptive):} Uses no target labels at all, grouping instances by overall similarity in feature space. Because real entities sit at the intersection of many equally valid partitions, unsupervised clustering defaults to whichever factors drive the most raw variance (such as sex, age, or sequencing batch).
-  \item \textbf{Subgroup Discovery (supervised, local, descriptive):} Uses instance labels $y$---most commonly a binary class label $y \in \{0, 1\}$, or a single numeric target---to discover \emph{local} rules $S(x)$ covering a subset of instances whose target distribution differs unusually from the global baseline (measured, for instance, by Weighted Relative Accuracy, WRAcc). Crucially, SD does not try to classify every instance; instances may belong to zero, one, or multiple overlapping subgroups.
-  \item \textbf{Exceptional Model Mining (supervised, local, multi-target / model-based):} Generalizes SD from a single target variable to a \emph{model class} fitted over two or more target variables $(Y_1, Y_2, \dots)$~\cite{leman2008emm,duivesteijn2016emm}. Instead of asking ``where is the mean of $y$ unusually high?'', EMM asks ``where does a chosen model behave exceptionally compared to the global model?'' Canonical EMM model classes include \textbf{correlation} (e.g., finding housing segments where the correlation between lot size and sale price breaks down or strengthens), \textbf{linear regression} (where a regression slope shifts, including treatment-response estimation as one special case), classification accuracy, and Bayesian networks.
+To situate this study clearly, it helps to contrast \textbf{Subgroup Discovery (SD)}~\cite{lavrac2004cn2sd,atzmueller2015subgroup} against standard supervised classification and unsupervised clustering:
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Classification} (supervised, global, predictive): learns a global decision boundary partitioning the entire input space to maximize accuracy or AUROC across all examples. Every test entity receives a prediction, often via an opaque ensemble or deep network.
+  \item \textbf{Clustering} (unsupervised, global, descriptive): partitions entities without target labels according to a global similarity metric, typically surfacing the highest-variance structural splits (such as age, sex, or batch effects) regardless of whether they relate to an outcome of interest.
+  \item \textbf{Subgroup Discovery} (supervised, local, descriptive): takes a target variable $Y$ (typically binary $Y \in \{0,1\}$) and seeks one or a small set of \emph{interpretable local rules} $S(x) \in \{0,1\}$ maximizing a trade-off between subgroup size (coverage) and target distributional shift. The canonical quality measure is \textbf{Weighted Relative Accuracy (WRAcc)}~\cite{lavrac2004cn2sd}:
+  \begin{equation}
+    \WRAcc(S) \;=\; p(S)\cdot\bigl(p(Y{=}1 \mid S) - p(Y{=}1)\bigr),
+    \label{eq:wracc}
+  \end{equation}
+  bounded above by $\bar{y}(1-\bar{y})$ where $\bar{y}=p(Y{=}1)$. Crucially, SD rules are \emph{local}: an instance may belong to zero, one, or several overlapping subgroups, and a rule is evaluated solely on the crisp subset $\{x : S(x)=1\}$ it selects.
+  \item \textbf{Exceptional Model Mining (EMM)}~\cite{leman2008emm,duivesteijn2016emm} generalizes SD from a single scalar target to multi-target or structured \emph{model classes}. Instead of an unusual class proportion, EMM seeks a local subgroup $S(x)$ over which a fitted local model---such as a Pearson correlation between two numeric targets $(T_1, T_2)$, a linear regression slope, a Bayesian network, or a classifier---deviates sharply from the model fitted on the complement or overall population. While EMM can be applied to heterogeneous treatment response, its scope is much broader than causal inference and encompasses any exceptional local dependency structure.
 \end{itemize}
 
-\begin{table}[tb]
+\subsection{A Concrete Multi-Table Worked Example: Sam and Alex}
+\label{sec:worked-example}
+
+When data live across multiple normalized tables connected by foreign keys, subgroup discovery faces a structural tension between \emph{entity identity} and \emph{combinatorial feature growth}. Table~\ref{tab:sam-alex} illustrates this with a minimal three-table schema: \texttt{people} (the target table), \texttt{relatives} (linked by \texttt{person\_id}), and \texttt{workplaces} (linked by \texttt{relative\_id}).
+
+\begin{table}[t]
 \centering
-\caption{Positioning Subgroup Discovery (SD) and Exceptional Model Mining (EMM) alongside Classification and Clustering.}
-\label{tab:ml_tasks}
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{p{2.3cm}p{2.1cm}p{2.4cm}p{2.3cm}p{2.9cm}}
+\caption{Minimal three-table relational database illustrating entity co-reference. Both Sam ($y=1$) and Alex ($y=0$) share the exact same bag of atomic attribute-value tokens (\texttt{role=mother}, \texttt{role=brother}, \texttt{occ=doctor}, \texttt{occ=teacher}, \texttt{dept=oncology}, \texttt{dept=pediatrics}). Only Sam satisfies the bound two-hop existential clause in Listing~\ref{lst:sam-prolog}.}
+\label{tab:sam-alex}
+\small
+\begin{tabular}{@{}ccc@{}}
+\begin{tabular}{@{}llc@{}}
 \toprule
-\textbf{ML Task} & \textbf{Supervision} & \textbf{Scope} & \textbf{Target Concept} & \textbf{Output} \\
+\multicolumn{3}{c}{\textbf{Table: \texttt{people}}}\\
 \midrule
-Classification & Supervised & Global (all instances) & Single label $y$ & Predictive boundary / classifier \\
-Clustering & Unsupervised & Global (all instances) & None & Similarity-based partitions \\
-Subgroup Discovery (SD) & Supervised & Local (subpopulations) & Single label (typically binary $y \in \{0,1\}$) & Short descriptive rules with unusual $P(y \mid S)$ \\
-Exceptional Model Mining (EMM) & Supervised & Local (subpopulations) & Multi-target model class (correlation, regression, etc.) & Short rules where local model diverges from global model \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
-\subsection{Characterization, Domain Pertinence, and Relational Data}
-
-Even with supervision, characterization is context-dependent. Consider meeting a group of African and Indian elephants in a zoo with no prior biological knowledge. Every elephant simultaneously belongs to cross-cutting partitions: sex (male/female), age (juvenile/adult), enclosure, and species (African/Indian). Without guidance, a learner naturally selects whichever split explains the most variance---typically sex or age---while species cuts straight across both. In disease biology, the same tension appears between nuisance factors (donor sex, age, batch) and pertinent biological descriptions (actionable regulators, cross-cutting subtypes, or exceptional correlation/regression regimes). In Inductive Logic Programming (ILP), domain pertinence is declared explicitly through \emph{language bias}~\cite{lavrac1991linus,zelezny2006rsd}; neural models rarely expose an explicit, inspectable place for it.
-
-When data span multiple linked database tables, relational subgroup discovery encounters a second bottleneck. As Lavra\v{c} et al.~\cite{lavrac2020propositionalization,lavrac2021representation} showed in their ``two sides of the same coin'' framework, symbolic propositionalization and neural embeddings both map relational structures to flat vectors, but pay opposite prices:
-\begin{itemize}
-  \item \textbf{Combinatorial blowup in symbolic propositionalization:} Multi-table Wordification~\cite{perovsek2015wordification} can form compound words (``witems'') within a row and across joined tables, and ILP constructors (WARMR, Aleph, RSD, TreeLiker) build explicit conjunctive features. However, enumerating compound witems scales multiplicatively with \emph{both} the number of attributes per table ($C$) and the number of joined tables ($H$)---mirroring the exponential sparsity of discrete $n$-gram models.
-  \item \textbf{Loss of variable binding in bag-of-witems embeddings:} Embedding atomic witems into dense vectors and averaging them (as in PropStar~\cite{lavrac2020propositionalization}) avoids sparsity, but discards which linked record each fact came from, breaking co-reference across attributes and tables.
-\end{itemize}
-
-This paper shows that a shallow Transformer operating over \emph{entity-indexed atomic witems} resolves both bottlenecks at once. By keeping entity tags alive during strict schema-masked self-attention, it performs \emph{differentiable dyadic predicate invention} (mirroring Metagol's Chain metarule), supports both existential ($\exists$) and complex-aggregate (\code{AVG}, \code{COUNT}/\code{SUM}) pooling, optimizes general SD and EMM objectives, and translates learned witness patterns back into Prolog rules whose heads serve as invented subgroup predicates.
-
-\paragraph{Contributions.}
-\begin{enumerate}
-  \item \textbf{Conceptual bridge and propositionalization positioning (Sections~\ref{sec:example}--\ref{sec:theory}):} We illustrate pre-join vs.\ post-join existential projection on concrete tables, compare \SQRT{} against LINUS, WARMR/Aleph, RSD, TreeLiker, RELAGGS, intra-row and cross-table Wordification, and PropStar, link schema-masked self-attention to Metagol's Chain metarule, and map ILP language biases onto differentiable levers.
-  \item \textbf{The \SQRT{} framework with complex aggregates, general EMM, Prolog rules, and MDL stopping (Section~\ref{sec:method}):} We pair strict schema-masked self-attention with monotone sparse-max existential pooling \emph{and} gated conditional \code{AVG}/\code{COUNT} aggregate heads, shift-invariant nuisance-orthogonal loss, general EMM losses (Correlation EMM and Regression-Slope EMM), soft rollout-cost bias, Prolog rule extraction, and Bayesian/MDL stopping~\cite{proenca2022robust}.
-  \item \textbf{Comprehensive empirical evaluation (Section~\ref{sec:experiments}):} We benchmark \SQRT{} against propositionalizers (intra-row and cross-table Wordification, RELAGGS, RSD/TreeLiker, PropStar), explicit two-stage \code{Propositionalization $\to$ DSSD} and \code{Propositionalization $\to$ SSD++}, and first-order ILP (real SWI-Prolog Metagol and noise-tolerant Popper-ILP) across eight synthetic stress tests (including noise sensitivity and probabilistic risk cohorts), ten real-world datasets, and multi-axis scaling benchmarks.
-\end{enumerate}
-
-% ============================================================================
-\section{A Concrete Running Example: From Tables to Prolog Rules}
-\label{sec:example}
-
-Before presenting general notation, we walk through a small three-table database to make the core problem---and \SQRT{}'s output---completely concrete.
-
-\subsection{The Data Tables: Sam vs.\ Alex}
-
-Suppose our target table is \code{people} with binary label $y \in \{0, 1\}$, linked to \code{relatives}, which in turn links to \code{workplaces}. Table~\ref{tab:toy_db} contrasts two individuals: \textbf{Sam} ($y=1$) and \textbf{Alex} ($y=0$).
-
-\begin{table}[tb]
-\centering
-\caption{A tiny three-table relational database (\code{people} $\to$ \code{relatives} $\to$ \code{workplaces}). Sam ($y=1$) has a mother who is a doctor at a hospital. Alex ($y=0$) is a \emph{hard negative} whose attributes are identical as an unindexed bag, but split across two different relatives.}
-\label{tab:toy_db}
-\scriptsize
-\begin{tabular}{cc}
-\textbf{(a) Target table: \code{people}} & \textbf{(b) Child table: \code{relatives}} \\[2pt]
-\begin{tabular}{ccc}
-\toprule
-\code{pid} & \code{name} & $y$ \\
+\texttt{pid} & \texttt{name} & $y$\\
 \midrule
-\code{p1} & Sam & $1$ \\
-\code{p2} & Alex & $0$ \\
+\texttt{p1} & Sam  & 1\\
+\texttt{p2} & Alex & 0\\
 \bottomrule
 \end{tabular}
 &
-\begin{tabular}{cccc}
+\begin{tabular}{@{}llll@{}}
 \toprule
-\code{rid} & \code{pid} & \code{role} & \code{occupation} \\
+\multicolumn{4}{c}{\textbf{Table: \texttt{relatives}}}\\
 \midrule
-\code{r1} & \code{p1} & \code{mother} & \code{doctor} \\
-\code{r2} & \code{p1} & \code{brother} & \code{teacher} \\
-\code{r3} & \code{p2} & \code{mother} & \code{teacher} \\
-\code{r4} & \code{p2} & \code{brother} & \code{doctor} \\
+\texttt{rid} & \texttt{pid} & \texttt{role} & \texttt{occ}\\
+\midrule
+\texttt{r1} & \texttt{p1} & mother  & doctor\\
+\texttt{r2} & \texttt{p1} & brother & teacher\\
+\texttt{r3} & \texttt{p2} & mother  & teacher\\
+\texttt{r4} & \texttt{p2} & brother & doctor\\
 \bottomrule
 \end{tabular}
-\end{tabular}
-
-\vspace{6pt}
-\textbf{(c) Grandchild table: \code{workplaces}} \\[2pt]
-\begin{tabular}{cccc}
+&
+\begin{tabular}{@{}lll@{}}
 \toprule
-\code{wid} & \code{rid} & \code{org\_type} & \code{dept} \\
+\multicolumn{3}{c}{\textbf{Table: \texttt{workplaces}}}\\
 \midrule
-\code{w1} & \code{r1} & \code{hospital} & \code{oncology} \\
-\code{w2} & \code{r2} & \code{school} & \code{maths} \\
-\code{w3} & \code{r3} & \code{school} & \code{maths} \\
-\code{w4} & \code{r4} & \code{hospital} & \code{oncology} \\
+\texttt{wid} & \texttt{rid} & \texttt{dept}\\
+\midrule
+\texttt{w1} & \texttt{r1} & oncology\\
+\texttt{w2} & \texttt{r2} & pediatrics\\
+\texttt{w3} & \texttt{r3} & pediatrics\\
+\texttt{w4} & \texttt{r4} & oncology\\
 \bottomrule
+\end{tabular}
 \end{tabular}
 \end{table}
 
-\subsection{Atomic Wordification vs.\ Cross-Table Wordification}
-
-When we apply atomic Wordification (\code{word\_att\_length} $= 1$) to Table~\ref{tab:toy_db}, each person becomes a flat bag of \code{table\_\_col\_\_val} tokens:
-\begin{align*}
-  \Phi_{\text{Word}}(\text{Sam}) &= \{\code{role\_\_mother},\, \code{occ\_\_doctor},\, \code{role\_\_brother},\, \code{occ\_\_teacher}, \\
-  &\qquad \code{org\_\_hospital},\, \code{org\_\_school},\, \dots\}, \\
-  \Phi_{\text{Word}}(\text{Alex}) &= \{\code{role\_\_mother},\, \code{occ\_\_teacher},\, \code{role\_\_brother},\, \code{occ\_\_doctor}, \\
-  &\qquad \code{org\_\_school},\, \code{org\_\_hospital},\, \dots\}.
-\end{align*}
-Sam and Alex produce the \textbf{exact same multiset}: throwing away row identifiers (\code{r1}, \code{r2}, \code{w1}, \code{w2}) before combining attributes makes it impossible for unigram Wordification or PropStar to distinguish them.
-
-In full multi-table Wordification~\cite{perovsek2015wordification}, one can increase \code{word\_att\_length} ($n \ge 2$) and concatenate witems not only within a row (\code{role\_\_mother\_\_AND\_\_occ\_\_doctor}) but also \emph{across linked tables} along foreign keys (\code{role\_\_mother\_\_FK\_\_org\_\_hospital}). That recovers co-reference for Sam vs.\ Alex---but the number of compound words now grows multiplicatively with \emph{both} the number of attributes per table $C$ and the number of joined tables $H$ (as we quantify in Section~\ref{sec:experiments}, reaching $>150{,}000$ features on 4 tables at just $C=12$).
-
-\subsection{Entity-Indexed Attention and Prolog Rules with Invented Heads}
-
-\SQRT{} instead keeps a silent local entity tag on every atomic token during self-attention. For Sam, \code{(role=mother, r1)} connects via a \code{same\_entity} edge to \code{(occ=doctor, r1)} and via a foreign-key edge to \code{(org\_type=hospital, w1)}; for Alex, \code{(role=mother, r3)} connects only to \code{teacher} and \code{school}. After schema-masked self-attention composes each token with its linked neighbors, pooling checks whether at least one matching witness exists (or whether an aggregate threshold holds), and our extractor outputs a standard Prolog rule:
-\begin{lstlisting}[language=Prolog]
-% 2-table rule (intra-row co-reference):
+Suppose the true subgroup comprises people who have \emph{a mother who is a doctor working in oncology}. In Prolog syntax, this subgroup is expressed as a single target-head conjunctive clause with existentially quantified local variables \texttt{R1} and \texttt{W1}:
+\begin{lstlisting}[caption={Target-head Prolog rule expressing the bound multi-table subgroup for Table~\ref{tab:sam-alex}. Note that \texttt{subgroup\_1(X)} defines a target-level subgroup clause; unlike meta-interpretive ILP systems such as Metagol, it does not invent reusable intermediate helper predicates.},label={lst:sam-prolog}]
 subgroup_1(X) :-
     has_relatives(X, R1),
     relatives_role(R1, mother),
-    relatives_occupation(R1, doctor).
-
-% 3-table rule (cross-table foreign-key chain):
-subgroup_2(X) :-
-    has_relatives(X, R1),
-    relatives_role(R1, mother),
+    relatives_occ(R1, doctor),
     has_workplaces(R1, W1),
-    workplaces_org_type(W1, hospital).
+    workplaces_dept(W1, oncology).
 \end{lstlisting}
 
-\paragraph{The Rule Head as an Invented Predicate.}
-In Prolog and Datalog, the \textbf{head} \code{subgroup\_1(X)} is an \emph{invented unary predicate} over the target entity \code{X}---directly analogous to an invented predicate \code{inv\_1(X)} in Metagol~\cite{muggleton2015metagol} or a constructed feature \code{f\_1(X)} in RSD~\cite{zelezny2006rsd}. Every variable appearing only in the body (\code{R1}, \code{W1}) is implicitly existentially quantified ($\exists R_1, W_1$). Evaluating \code{subgroup\_1(sam)} does not instantiate all of Sam's relatives; it checks whether there exists at least one relative \code{R1} matching the body, and projects away \code{R1} once verified.
-
-% ============================================================================
-\section{Propositionalization Landscape and Related Work}
-\label{sec:background}
-
-Propositionalization converts multi-table databases into flat tables for standard learners~\cite{kramer2001propositionalization,lavrac2020propositionalization}. Comparing \SQRT{} across the main propositionalization families clarifies its niche (Table~\ref{tab:prop_compare}).
-
-\paragraph{1. Determinate Propositionalization: LINUS and DINUS.}
-LINUS~\cite{lavrac1991linus} and DINUS~\cite{lavrac1994ilp} mapped relational tasks to flat tables using determinate (1-to-1 functional) literals. They are fast and transparent, but cannot naturally express one-to-many existential joins.
-
-\paragraph{2. Frequent Queries and Bottom Clauses: WARMR and Aleph.}
-WARMR~\cite{dehaspe1999warmr} mined frequent first-order Datalog queries across multiple tables and turned each frequent query into a binary feature. Similarly, Aleph~\cite{srinivasan2001aleph} supports a propositionalization mode that constructs bottom clauses and extracts frequent or high-scoring first-order clauses as propositional features. Both preserve exact logical variable binding, but search a discrete space that grows exponentially with clause length and table width.
-
-\paragraph{3. Relational Subgroup Discovery: RSD and CN2-SD.}
-RSD~\cite{zelezny2006rsd} generates existentially quantified first-order features (\code{f\_k(X) :- ...}) under mode declarations and feeds them into CN2-SD~\cite{lavrac2004cn2sd}, which optimizes WRAcc using multiplicative positive-example down-weighting. Because candidate clauses must be enumerated explicitly before subgroup scoring, wide schemas and multi-hop joins remain costly.
-
-\paragraph{4. Tree-Structured Feature Construction: HiFi and TreeLiker (RelF).}
-HiFi~\cite{kuzelka2008hifi} and TreeLiker/RelF~\cite{kuzelka2011treeliker} restrict relational features to tree-shaped conjunctive queries and prune syntactically or extensionally redundant subtrees block-wise. This accelerates discrete propositionalization substantially, yet remains a pre-enumeration paradigm that cannot optimize differentiable EMM or soft domain-cost objectives end-to-end.
-
-\paragraph{5. Complex-Aggregate Propositionalization: RELAGGS and Safarii.}
-RELAGGS~\cite{krogel2001relaggs}, Knobbe et al.~\cite{knobbe2001propositionalisation}, and distribution-based aggregation~\cite{perlich2006aggregation} go beyond pure existential quantification ($\exists$) by computing aggregate statistics---\code{COUNT}, \code{SUM}, \code{AVG}, \code{MIN}, \code{MAX}---over attributes in linked child tables (e.g., average transaction amount on a second table). Notably, standard RELAGGS computes unconditioned per-column aggregates (e.g., global \code{AVG(amount)}), which miss \emph{conditional} aggregates such as \code{AVG(amount | category=wire)}. In Section~\ref{sec:method}, we extend \SQRT{} directly with differentiable conditional \code{AVG} and \code{COUNT}/\code{SUM} heads alongside existential pooling.
-
-\paragraph{6. Wordification, PropStar, and EMM.}
-Wordification~\cite{perovsek2015wordification} flattens multi-table joins into bags of witems, while PropStar~\cite{lavrac2020propositionalization,lavrac2021representation} embeds atomic witems via StarSpace~\cite{wu2018starspace}. Although Wordification has been widely studied for relational classification and standard subgroup discovery, it has rarely been paired directly with Exceptional Model Mining~\cite{leman2008emm,duivesteijn2016emm} or Diverse Subgroup Set Discovery (DSSD)~\cite{vanleeuwen2012dssd}. Moreover, because EMM searches for local shifts in multi-target model classes (such as correlation between two continuous variables, as in the canonical Windsor Housing benchmark~\cite{leman2008emm,vanleeuwen2012dssd,duivesteijn2016emm}), any bag-of-witems representation inherits the exact same co-reference and multi-table scaling bottlenecks under EMM.
-
-\begin{table}[tb]
-\centering
-\caption{Comparison of propositionalization and relational subgroup discovery families.}
-\label{tab:prop_compare}
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{p{2.3cm}p{2.5cm}p{2.1cm}p{2.2cm}p{2.9cm}}
-\toprule
-\textbf{Family / Systems} & \textbf{Feature / Rule Form} & \textbf{Variable Binding / Agg.} & \textbf{Scaling in $C$ \& Tables $H$} & \textbf{Key Trade-Off} \\
-\midrule
-LINUS / DINUS~\cite{lavrac1991linus,lavrac1994ilp} & Determinate literals & Functional only & Linear & No 1-to-many existential joins \\
-WARMR / Aleph~\cite{dehaspe1999warmr,srinivasan2001aleph} & Frequent / saturated Datalog clauses & Exact ($\exists$) & Exponential discrete search & Auditable Prolog rules; slow on wide schemas \\
-RSD~\cite{zelezny2006rsd} & Existential first-order features + CN2-SD & Exact ($\exists$) & Exponential in clause length & Purpose-built for SD; hard mode bias \\
-TreeLiker / HiFi~\cite{kuzelka2008hifi,kuzelka2011treeliker} & Non-redundant tree-shaped clauses & Exact ($\exists$, tree) & Pruned enumeration & Fast discrete search; no smooth EMM/cost loss \\
-RELAGGS / Knobbe~\cite{krogel2001relaggs,knobbe2001propositionalisation} & \code{COUNT}, \code{SUM}, \code{AVG}, \code{MAX} on child tables & Group-by FK & Polynomial & Handles aggregates; misses conditional joins \\
-Wordification ($n=1$) / PropStar~\cite{perovsek2015wordification,lavrac2020propositionalization} & Atomic bag-of-witems + TF-IDF / StarSpace & Lost (pre-join) & Linear $O(C \cdot H)$ & Fast, but fails entity co-reference \\
-Cross-Table Wordification ($n>1$)~\cite{perovsek2015wordification} & Intra-row \& cross-table $n$-witems & Bounded path ($n$) & Blows up $O((C)^n)$ across $H$ tables & Solves multi-table joins at small $C$; memory blowup at large $C, H$ \\
-\textbf{\SQRT{} (Ours)} & Entity-indexed atomic witems + schema attention & Preserved via $R_{ij}$ ($\exists$, \code{AVG}, \code{COUNT}) & Linear vocab $O(C \cdot H)$, depth $L$ & Differentiable SD/EMM/language bias + Prolog rules; higher variance at tiny $N$ \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
-To control rule redundancy and prevent pattern explosion, DSSD~\cite{vanleeuwen2012dssd} uses multiplicative covering and description diversity, while SSD++~\cite{proenca2021robust,proenca2022robust} uses exact Bayesian Minimum Description Length (MDL) stopping. On the neural and neurosymbolic side, \SQRT{} draws on dyadic predicate invention in Metagol~\cite{muggleton2015metagol}, non-recursive relational benchmarks from Popper~\cite{cropper2021popper}, differentiable logic~\cite{evans2018dilp,dong2019nlm,domingos2025tensor}, permutation-invariant set/graph Transformers~\cite{vaswani2017attention,zaheer2017deepsets,lee2019settransformer,ying2021graphormer}, Slot Attention~\cite{locatello2020slot}, sparse normalization ($\alpha$-Entmax/Sparsemax)~\cite{martins2016sparsemax,peters2019entmax}, and Relational Deep Learning~\cite{fey2024rdl}.
-
-% ============================================================================
-\section{Theoretical Bridge: Self-Attention as Soft Predicate Invention}
-\label{sec:theory}
-
-\subsection{Pre-Join vs.\ Post-Join Existential Projection}
-\label{sec:pre_vs_post}
-
-Let $x$ be a target entity and $\mathcal{E}(x)$ the set of tuples reachable from $x$ within $H$ foreign-key hops, where each tuple $e \in \mathcal{E}(x)$ emits atomic witems $\mathcal{W}(e)$. Atomic Wordification and PropStar perform \emph{pre-join existential projection}:
-\begin{equation}
-  \Phi_{\text{Word}}(x) = \biguplus_{e \in \mathcal{E}(x)} \mathcal{W}(e).
-  \label{eq:prejoin}
-\end{equation}
-Because entity identity $e$ is stripped prior to composition, no function of $\Phi_{\text{Word}}(x)$ can separate a single entity satisfying two predicates from two separate entities satisfying one each:
-\begin{equation}
-  \exists e \in \mathcal{E}(x):\big(P(e) \wedge Q(e)\big)
-  \;\not\equiv\;
-  \big(\exists e_1 \in \mathcal{E}(x): P(e_1)\big) \wedge \big(\exists e_2 \in \mathcal{E}(x): Q(e_2)\big).
-  \label{eq:non_equiv}
-\end{equation}
-
-\SQRT{} instead retains each witem as an entity-indexed pair $(w_i, e_i)$ ($i=1,\dots,m$) together with a pairwise schema relation matrix $R \in \{0,\dots,5\}^{m \times m}$ encoding \code{self}, \code{same\_entity} ($e_i = e_j$), \code{fk\_p2c}, \code{fk\_c2p}, \code{same\_table}, and \code{other}. Self-attention composes tokens along schema-valid edges while $e_i$ stays bound; only the final pooling head projects away $e_i$ to output membership $s_k(x) \in [0, 1]$ for the invented predicate \code{subgroup\_k(X)}.
-
-\subsection{Dyadic Self-Attention, Metagol's Chain Metarule, and Language Bias}
-
-In Metagol~\cite{muggleton2015metagol}, dyadic Datalog with predicate invention composes binary relations via the Chain metarule $P(A,B) \leftarrow Q(A,C) \wedge R(C,B)$ (Boolean matrix multiplication $M_P = M_Q \cdot M_R$), reaching path length $2^L$ in $L$ steps. Pairwise self-attention is likewise strictly dyadic: each head computes a binary interaction matrix $A^{(\ell,h)}_{ij}$ over token pairs, and stacking $L$ schema-masked layers composes multi-table chains without enumerating compound strings. The schema matrix $R_{ij}$ acts as a \emph{metarule bias}, restricting composition to valid foreign-key joins.
-
-More broadly, the three classic ILP language biases map onto transparent, modular levers in \SQRT{}:
-\begin{itemize}
-  \item \textbf{Vocabulary bias} $\rightarrow$ soft per-witem actionability costs $c_i$ penalized on end-to-end attention rollout (allowing strong surprise signals to override a wrong prior).
-  \item \textbf{Structural / metarule bias} $\rightarrow$ strict schema edge masking $M_{\text{schema}}(R_{ij})$ + learned edge biases $b(R_{ij})$.
-  \item \textbf{Preference / pertinence bias} $\rightarrow$ choice of objective (WRAcc, shift-invariant nuisance-orthogonal WRAcc, Correlation EMM, Regression-Slope EMM) and Bayesian/MDL stopping.
-\end{itemize}
-
-% ============================================================================
-\section{Method: Sparse Subgroup-Query Relational Transformer}
-\label{sec:method}
-
-\subsection{Entity-Indexed Input and Strict Schema-Masked Self-Attention}
-
-For each target entity $x$, breadth-first search up to $H$ foreign-key hops collects all reachable tuples. Numeric columns are quantile-discretized (4 bins by default) so every fact becomes an atomic token $w_i = \code{table\_\_col\_\_val}$ embedded as $e_{\text{tok}}(w_i) + e_{\text{tbl}}(\text{table}(w_i)) \in \R^d$ with no sequence positional encodings (preserving permutation invariance). Each of $L$ pre-LayerNorm self-attention blocks computes:
-\begin{equation}
-  S^{(\ell, h)}_{ij} = \frac{\big(h_i^{(\ell)} W_Q^{(\ell,h)}\big)\big(h_j^{(\ell)} W_K^{(\ell,h)}\big)^\top}{\sqrt{d_h}} + b^{(\ell,h)}(R_{ij}) + M_{\text{schema}}(R_{ij}),
-  \label{eq:self_attn}
-\end{equation}
-where $M_{\text{schema}}(R_{ij}) = 0$ on schema-valid edges $\{\code{self}, \code{same\_entity}, \code{fk\_p2c}, \code{fk\_c2p}\}$ and $-\infty$ otherwise. Hard masking is essential for symbolic fidelity: using only a soft negative bias lets layer-2 attention launder witness signals onto unrelated ``register'' rows, keeping neural accuracy high while breaking extracted Prolog rules (Table~\ref{tab:ablations}).
-
-\subsection{Multi-Quantifier Pooling: Existential ($\exists$) and Complex Aggregates (\code{AVG}, \code{COUNT}/\code{SUM})}
-
-To map contextualized tokens $H^{(L)} = [h_1^{(L)}, \dots, h_m^{(L)}]$ to soft subgroup membership $s_k(x) \in [0, 1]$, we support both existential quantification and differentiable complex aggregates over linked tables:
-
-\paragraph{1. Monotone Sparse-Max Existential Pooling ($\exists$ / \code{MAX}).}
-An unconstrained signed readout $w_k^\top \sum_i \alpha_{k,i} (h_i^{(L)} W_V) + c_k$ admits zero-value attention sinks and De Morgan universal-negation shortcuts ($\neg\exists e\,\neg(\dots)$). Instead, a two-layer MLP witness head produces scalar witness scores $z_{k,i} = \mathrm{MLP}_{\text{wit}}(h_i^{(L)})_k$, which drive both sparse normalization and readout through a strictly positive scale $\gamma_k = \operatorname{softplus}(u_k) + 0.5 > 0$:
-\begin{equation}
-  \alpha_k = \Entmax\!\left(\frac{z_k}{\tau}\right), \qquad
-  \ell^{\text{ex}}_k(x) = \gamma_k \sum_{i=1}^{m} \alpha_{k,i} z_{k,i},
-  \label{eq:monotone_pool}
-\end{equation}
-preceded by $10\text{--}12$ epochs of smooth softmax warmup. Because $\gamma_k > 0$, $\ell^{\text{ex}}_k(x)$ increases monotonically with $\max_i z_{k,i}$, acting as a faithful continuous existential quantifier ($\exists e$).
-
-\paragraph{2. Gated Conditional Aggregates (\code{AVG} and \code{COUNT}/\code{SUM}) and Hybrid Pooling.}
-Existential pooling alone cannot distinguish \emph{``at least 3 flagged wire orders''} from \emph{``1 flagged wire order''}, nor compute a conditional average such as \code{AVG(amount | category=wire)} over a second table. To support complex relational aggregates natively, we introduce a learned soft \emph{filter gate} $g_{k,i} = \sigma(\mathrm{MLP}_{\text{gate}}(h_i^{(L)})_k) \in (0, 1)$ (selecting which schema-contextualized rows on a child table participate in the aggregate) and an aggregate value projection $v^{\text{agg}}_{k,i} = \mathrm{MLP}_{\text{val}}(h_i^{(L)})_k$:
-\begin{equation}
-  \ell^{\text{avg}}_k(x) = \gamma^{\text{avg}}_k\,\frac{\sum_{i=1}^{m} g_{k,i}\, v^{\text{agg}}_{k,i}}{\sum_{i=1}^{m} g_{k,i} + \epsilon}, \qquad
-  \ell^{\text{sum}}_k(x) = \gamma^{\text{sum}}_k\,\log\!\left(1 + \sum_{i=1}^{m} g_{k,i}\,\operatorname{softplus}(v^{\text{agg}}_{k,i})\right).
-  \label{eq:agg_pool}
-\end{equation}
-Notice what Equation~\eqref{eq:agg_pool} computes: because $h_i^{(L)}$ has already attended along \code{same\_entity} and \code{fk} edges, the gate $g_{k,i}$ can isolate \emph{only} those child records matching a relational condition (e.g., \code{category(T, wire)}), and $\ell^{\text{avg}}_k$ / $\ell^{\text{sum}}_k$ then compute the conditional \code{AVG} or \code{COUNT}/\code{SUM} over those matching rows! In \textbf{\SQRT{}-Hybrid} mode, the final subgroup logit blends all three quantifiers with learnable simplex weights $\pi_k = \operatorname{softmax}(\eta_k) \in \Delta^2$:
-\begin{equation}
-  \ell_k(x) = \pi_{k,1}\,\ell^{\text{ex}}_k(x) + \pi_{k,2}\,\ell^{\text{avg}}_k(x) + \pi_{k,3}\,\ell^{\text{sum}}_k(x) + c_k, \qquad s_k(x) = \sigma(\ell_k(x)),
-  \label{eq:hybrid_pool}
-\end{equation}
-letting the model automatically discover whether a dataset needs existential rules, conditional averages, counts, or a combination, while exposing $\pi_k$ for inspection.
-
-\subsection{Differentiable Objectives for SD, General EMM, and Language Bias}
-
-\paragraph{1. Weighted Relative Accuracy and DSSD Covering (Binary SD).}
-For binary labels $y \in \{0, 1\}$ and covering weights $w_i \ge 0$, we minimize negative weighted WRAcc~\cite{lavrac2004cn2sd} plus a small \emph{prior-balanced} auxiliary BCE term ($\lambda_{\text{bce}} \in [0.05, 0.20]$) that prevents vanishing sigmoid gradients:
-\begin{equation}
-  \mathcal{L}_{\text{WRAcc}} = -\frac{\sum_{i=1}^{B} w_i\, s_k(x_i)\,(y_i - \bar{y}_w)}{\sum_{i=1}^{B} w_i} + \lambda_{\text{bce}}\,\frac{2\sum_{i=1}^{B} w_i\,|y_i - \bar{y}_w|\,\mathrm{BCE}(\ell_{k,i}, y_i)}{\sum_{i=1}^{B} w_i},
-  \qquad \bar{y}_w = \frac{\sum_i w_i y_i}{\sum_i w_i}.
-  \label{eq:wracc}
-\end{equation}
-Weighting positives by $1 - \bar{y}_w$ and negatives by $\bar{y}_w$ (compactly, $|y_i - \bar{y}_w|$) aligns the auxiliary BCE's Bayes-optimal threshold with WRAcc ($P(y=1 \mid x) > \bar{y}_w$) rather than classification accuracy ($0.50$), so probabilistic risk cohorts with $\bar{y}_w < P(y=1 \mid S^*) < 0.50$ are amplified rather than suppressed. For diverse subgroup set discovery~\cite{vanleeuwen2012dssd} with user-chosen overlap $\gamma \in [0, 1]$, sequential covering updates positive weights after each accepted hard rule $r_k$ via $w_i \leftarrow w_i \cdot \gamma^{r_k(x_i)}$, paired with a description-diversity penalty over rollout profiles.
-
-\paragraph{2. Shift-Invariant Nuisance-Orthogonal Objective.}
-Given known confounders $Z$, we fit $M_0(y \mid Z)$ strictly on the training split to obtain residuals $r_i = y_i - \hat{p}_0(Z_i)$ and minimize:
-\begin{equation}
-  \mathcal{L}_{\text{nuis}} = -\frac{1}{B}\sum_{i=1}^{B} s_k(x_i)\,(r_i - \bar{r}) + \lambda_{\text{orth}}\,\frac{1}{d_Z}\sum_{j=1}^{d_Z} \operatorname{Corr}\!\big(\ell_k(x),\, Z_{\cdot, j}\big)^2.
-  \label{eq:nuisance}
-\end{equation}
-Computing Pearson correlation on shift-invariant \emph{pre-sigmoid logits} $\ell_k(x)$ ensures $\partial \operatorname{Corr}(\ell_k, Z)^2 / \partial c_k = 0$, preventing the optimizer from collapsing $s_k \to 0$ to drive correlation to zero.
-
-\paragraph{3. General EMM Objectives: Correlation EMM and Regression-Slope EMM.}
-To demonstrate that \SQRT{} supports general EMM model classes~\cite{leman2008emm,duivesteijn2016emm} beyond univariate targets, we implement two distinct two-target EMM objectives:
-\begin{itemize}
-  \item \textbf{Correlation EMM:} Given two continuous targets $(Y_1, Y_2)$, let $\hat{\rho}_{\text{in}}(s_k)$ and $\hat{\rho}_{\text{out}}(1 - s_k)$ be the differentiable weighted Pearson correlations inside and outside soft subgroup $s_k$, and maximize:
-  \begin{equation}
-    \mathcal{J}_{\text{corr-EMM}}(s_k) = \bar{s}_k (1 - \bar{s}_k)\, D\!\big(\hat{\rho}_{\text{in}}, \hat{\rho}_{\text{out}}\big),
-    \label{eq:corr_emm}
-  \end{equation}
-  where $D$ selects two-sided exceptionality $|\hat{\rho}_{\text{in}} - \hat{\rho}_{\text{out}}|$, strengthened correlation ($\hat{\rho}_{\text{in}} - \hat{\rho}_{\text{out}}$), or weakened/reversed correlation ($\hat{\rho}_{\text{out}} - \hat{\rho}_{\text{in}}$).
-  \item \textbf{Regression-Slope EMM:} Given continuous outcome $Y$ and covariate/treatment $T$, let $\hat{\beta}_{\text{in}}(s_k)$ and $\hat{\beta}_{\text{out}}(1 - s_k)$ be the weighted least-squares slopes of $Y$ on $T$, maximizing $\mathcal{J}_{\text{slope-EMM}}(s_k) = \bar{s}_k (1 - \bar{s}_k)\,(\hat{\beta}_{\text{in}} - \hat{\beta}_{\text{out}})$. When $T$ is a randomized perturbation with centered mean, this recovers heterogeneous treatment-response subgroups as a special case.
-\end{itemize}
-
-\paragraph{4. Soft Actionability Cost via Attention Rollout.}
-Each witem carries a domain cost $c_i > 0$. Tracing end-to-end attention flow via Attention Rollout~\cite{abnar2020rollout}, $\tilde{\alpha}_k = \alpha_k \prod_{\ell=L}^{1}\big(\tfrac{1}{2}I + \tfrac{1}{2}\bar{A}^{(\ell)}\big)$, we add $\mathcal{L}_{\text{cost}} = \lambda_{\text{cost}}\,\mathbb{E}[\sum_i \tilde{\alpha}_{k,i} c_i]$ with an optional vocabulary gate $g(w) \in (0, 1)$.
-
-\subsection{Prolog Rule Extraction and MDL Stopping}
-\label{sec:rule_extraction}
-
-From trained \SQRT{} models, we reconstruct explicit Prolog clauses in three deterministic steps: (1)~compute baseline-centered witness attributions $\Delta\phi_{k,i}(x) = \alpha_{k,i}(x)(v_{k,i}(x) - \bar{v}_{\text{neg}})$ on training positives ($s_k(x) \ge 0.5$); (2)~walk connected \code{same\_entity} and \code{fk} edges from each instance's top witness token, anchor on the modal witness across activating instances, and emit a Prolog clause with invented head \code{subgroup\_k(X)} and uppercase body variables (\code{R1}, \code{W1}, \code{P1}); and (3)~evaluate each Prolog clause via exact graph backtracking and greedily prune redundant literals on training data. For multi-subgroup discovery without manually specifying $K$, we adapt SSD++'s exact Bayesian/MDL subgroup-list code length $L(D, M) = L_{\text{data}}(D \mid M) + L_{\text{model}}(M)$~\cite{proenca2022robust,rissanen1983universal}, halting whenever a candidate round fails to compress the target ($\hat{K} = 0$ on pure noise).
-
-% ============================================================================
-\section{Experimental Evaluation}
-\label{sec:experiments}
-
-We evaluate \SQRT{} across eight synthetic stress tests (verified by automated leakage guardrails), ten real-world benchmarks, and three families of baselines: (1)~propositionalizers---\textbf{Intra-row Wordification ($n=1, 2$)}, \textbf{Cross-Table Wordification ($n=2, 3$)}, \textbf{RELAGGS}, \textbf{RSD/TreeLiker}, and \textbf{PropStar}; (2)~explicit two-stage subgroup discovery---\textbf{\code{Propositionalization $\to$ DSSD}}~\cite{vanleeuwen2012dssd} and \textbf{\code{Propositionalization $\to$ SSD++}}~\cite{proenca2022robust}; and (3)~first-order ILP---\textbf{real SWI-Prolog Metagol}~\cite{muggleton2015metagol} and \textbf{Noisy Popper-ILP}~\cite{cropper2021popper,hocquette2024maxsynth}. All synthetic runs report Mean $\pm$ SD across 3 seeds; real datasets use 5-fold CV. Every experiment ran locally on a single 10-core Apple Silicon laptop CPU.
-
-\subsection{Multi-Table Wordification, Expanded Baselines, and Scaling Across Tables}
-
-Table~\ref{tab:word_examples} displays concrete witems produced by intra-row and cross-table Wordification across 2, 3, and 4 tables (\code{target} $\to$ \code{relatives} $\to$ \code{workplaces} $\to$ \code{projects}) alongside \SQRT{}'s learned Prolog rules. As expected, \textbf{Cross-Table Wordification ($n=2$)} forms joined multi-table words such as \code{relatives\_\_role\_\_mother}\code{\_\_FK\_\_}\code{workplaces\_\_org\_type\_\_hospital}, allowing it to solve 2-, 3-, and 4-table co-reference at small table width ($C=4$, Table~\ref{tab:coref}). However, Table~\ref{tab:xt_scaling} demonstrates the exact scaling penalty: cross-table Wordification explodes multiplicatively in \emph{both} attributes per table ($C$) and number of tables ($H$), hitting our \textbf{$150{,}000$-feature cap} on 4 tables at $C=12$ ($n=2$: $10{,}391$), while \SQRT{}'s atomic vocabulary grows linearly to just \textbf{$165$ tokens}.
-
-\begin{table}[tb]
-\centering
-\caption{Concrete Wordification features (intra-row and cross-table) across 2, 3, and 4 tables ($C=4$) vs.\ Prolog rules learned by \SQRT{}.}
-\label{tab:word_examples}
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{p{1.9cm}p{5.2cm}p{5.3cm}}
-\toprule
-\textbf{Schema} & \textbf{Example Wordification Features (Dim)} & \textbf{Prolog Rule Learned by \SQRT{}} \\
-\midrule
-\textbf{2 tables} ($d=1$): \code{target} $\to$ \code{relatives} &
-\emph{Atomic ($n=1$, 30):} \code{relatives\_\_role\_\_mother}, \code{relatives\_\_occupation\_\_doctor} \newline
-\emph{Intra-row ($n=2$, 399):} \code{relatives\_\_occupation\_\_doctor}\code{\_\_AND\_\_}\code{relatives\_\_role\_\_mother}, \dots &
-\code{subgroup\_1(X) :- has\_relatives(X, R1), relatives\_role(R1, mother), relatives\_occupation(R1, doctor).} \\
-\midrule
-\textbf{3 tables} ($d=2$): \dots $\to$ \code{workplaces} &
-\emph{Intra-row ($n=2$, 462):} cannot join \code{relatives} and \code{workplaces}. \newline
-\emph{Cross-table ($n=2$, 991):} \code{relatives\_\_role\_\_mother}\code{\_\_FK\_\_}\code{workplaces\_\_org\_type\_\_hospital}, \dots &
-\code{subgroup\_1(X) :- has\_relatives(X, R1), relatives\_role(R1, mother), has\_workplaces(R1, W1), workplaces\_org\_type(W1, hospital).} \\
-\midrule
-\textbf{4 tables} ($d=3$): \dots $\to$ \code{projects} &
-\emph{Cross-table ($n=2$, 1,751; $n=3$, 16,570):} \code{relatives\_\_role\_\_mother}\code{\_\_FK\_\_}\code{workplaces\_\_dept\_\_oncology}\code{\_\_FK\_\_}\code{projects\_\_domain\_\_genomics}, \dots &
-\code{subgroup\_1(X) :- has\_relatives(X, R1), relatives\_role(R1, mother), has\_workplaces(R1, W1), workplaces\_dept(W1, oncology), has\_projects(W1, P1), projects\_domain(P1, genomics).} \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
-\begin{table}[tb]
-\centering
-\caption{Multi-hop co-reference across 2, 3, and 4 tables ($d \in \{1, 2, 3\}$, $C=4$; Mean $\pm$ SD, 3 seeds). Ceiling WRAcc is $0.188$. Cross-Table Wordification solves small-$C$ joins but blows up in feature count (Table~\ref{tab:xt_scaling}); RELAGGS, intra-row Wordification ($n=1$), and PropStar sit at chance.}
-\label{tab:coref}
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{lccc}
-\toprule
-\textbf{Method} & \textbf{Depth 1 (2 tables)} & \textbf{Depth 2 (3 tables)} & \textbf{Depth 3 (4 tables)} \\
-\midrule
-Wordification (Intra-row $n=1$) & $-0.003 \pm 0.007$ (F1 $0.00$) & $0.003 \pm 0.009$ (F1 $0.00$) & $0.004 \pm 0.005$ (F1 $0.00$) \\
-Wordification (Intra-row $n=2$) & $\mathbf{0.188 \pm 0.000}$ (F1 $\mathbf{1.00}$) & $-0.003 \pm 0.009$ (F1 $0.00$) & $-0.002 \pm 0.008$ (F1 $0.00$) \\
-Wordification (Cross-Table $n=2$) & $\mathbf{0.188 \pm 0.000}$ (dim $399$) & $\mathbf{0.188 \pm 0.000}$ (dim $991$) & $\mathbf{0.188 \pm 0.000}$ (dim $1{,}751$) \\
-RELAGGS (Uncond.\ Aggregates) & $-0.003 \pm 0.007$ (dim $84$) & $-0.005 \pm 0.015$ (dim $132$) & $0.004 \pm 0.005$ (dim $198$) \\
-RSD / TreeLiker (Pruned, hop $\le 2$) & $\mathbf{0.188 \pm 0.000}$ (dim $397$) & $\mathbf{0.188 \pm 0.000}$ (dim $989$) & $0.142 \pm 0.001$ (dim $989$) \\
-PropStar (BoW Embeddings) & $0.001 \pm 0.003$ (AUC $0.502$) & $0.000 \pm 0.006$ (AUC $0.490$) & $0.003 \pm 0.005$ (AUC $0.508$) \\
-\midrule
-\SQRT{} (Full, $L=2$) & $\mathbf{0.188 \pm 0.000}$ (H $0.188$ / F1 $\mathbf{1.00}$) & $\mathbf{0.188 \pm 0.000}$ (H $0.188$ / F1 $\mathbf{1.00}$) & $0.087 \pm 0.072$ (H $0.036$ / F1 $0.27$) \\
-\SQRT{} (Full, $L=4$) & $\mathbf{0.188 \pm 0.000}$ (H $0.188$ / F1 $\mathbf{1.00}$) & $0.133 \pm 0.077$ (H $0.127$ / F1 $0.67$) & $\mathbf{0.188 \pm 0.000}$ (H $\mathbf{0.155}$ / F1 $\mathbf{0.87}$) \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
-\begin{table}[tb]
-\centering
-\caption{Feature explosion of Cross-Table Wordification as \emph{both} distractor attributes per table ($C$) and number of tables ($H$) grow, vs.\ \SQRT{}'s linear atomic vocabulary ($^*$hit $150{,}000$-feature cap).}
-\label{tab:xt_scaling}
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{c|ccc|ccc|ccc}
-\toprule
- & \multicolumn{3}{c|}{\textbf{2 Tables ($d=1$)}} & \multicolumn{3}{c|}{\textbf{3 Tables ($d=2$)}} & \multicolumn{3}{c}{\textbf{4 Tables ($d=3$)}} \\
-$C$ & \SQRT{} $V$ & Cross $n=2$ & Cross $n=3$ & \SQRT{} $V$ & Cross $n=2$ & Cross $n=3$ & \SQRT{} $V$ & Cross $n=2$ & Cross $n=3$ \\
-\midrule
-2 & 22 & 199 & 785 & 30 & 399 & 622 & 45 & 711 & 4,316 \\
-4 & 30 & 399 & 2,739 & 46 & 991 & 2,847 & 69 & 1,751 & 16,570 \\
-8 & 46 & 991 & 12,286 & 78 & 2,943 & 16,372 & 117 & 5,175 & 84,392 \\
-12 & \textbf{62} & 1,839 & 32,885 & \textbf{110} & 5,919 & 48,847 & \textbf{165} & 10,391 & 150,000$^*$ \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
-Table~\ref{tab:ablations} shows architectural ablations on $d=2$ and $d=3$: removing schema bias (\emph{Pure Set}) collapses to chance; replacing strict schema masking with a soft bias drops $d=2$ Hard-Rule WRAcc from $0.188$ to $0.057$ (F1 $1.00 \to 0.33$); and dense softmax pooling matches Entmax on $d=2$ while easing 3-hop credit assignment on $d=3$ ($0.188$ vs.\ $0.138$ at $L=3$).
-
-\begin{table}[tb]
-\centering
-\caption{Architectural ablations on multi-hop co-reference ($d=2, L=2$; $d=3, L=3$; Mean $\pm$ SD, 3 seeds).}
-\label{tab:ablations}
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{lcccccc}
-\toprule
- & \multicolumn{3}{c}{\textbf{Depth 2 ($L=2$)}} & \multicolumn{3}{c}{\textbf{Depth 3 ($L=3$)}} \\
-\cmidrule(lr){2-4} \cmidrule(lr){5-7}
-\textbf{Variant} & Soft WRAcc & Hard WRAcc & Rule F1 & Soft WRAcc & Hard WRAcc & Rule F1 \\
-\midrule
-\textbf{Full \SQRT{} (Strict Schema + Entmax)} & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{1.00 \pm 0.00}$ & $0.138 \pm 0.070$ & $0.105 \pm 0.083$ & $0.60 \pm 0.43$ \\
-w/ Soft Edge Bias (Unmasked) & $0.188 \pm 0.000$ & $0.057 \pm 0.093$ & $0.33 \pm 0.47$ & $0.188 \pm 0.000$ & $0.107 \pm 0.083$ & $0.60 \pm 0.43$ \\
-w/o Schema Edge Bias (Pure Set) & $-0.004 \pm 0.004$ & $-0.001 \pm 0.006$ & $0.00 \pm 0.00$ & $-0.005 \pm 0.006$ & $-0.004 \pm 0.001$ & $0.00 \pm 0.00$ \\
-w/ Dense Softmax Pooling & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{1.00 \pm 0.00}$ & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{0.154 \pm 0.024}$ & $\mathbf{0.87 \pm 0.09}$ \\
-w/ Sparsemax ($\alpha=2.0$) & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{1.00 \pm 0.00}$ & $0.136 \pm 0.073$ & $0.106 \pm 0.081$ & $0.60 \pm 0.43$ \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
-\subsection{Complex Relational Aggregates: Conditional \code{COUNT} and \code{AVG}}
-
-To test complex aggregates over a second table, we evaluate two controlled benchmarks ($N=2{,}000$, 8 child rows per target entity):
-\begin{itemize}
-  \item \textbf{\code{agg\_count}:} Positives have $\code{COUNT}(\code{channel=wire} \wedge \code{status=flagged}) \ge 3$ on \code{orders}; hard negatives have 1 or 2 such orders (plus matched marginal counts of \code{wire} and \code{flagged}), defeating both pure existential $\exists$ rules and unconditioned single-column RELAGGS counts.
-  \item \textbf{\code{agg\_avg}:} Positives have high conditional $\code{AVG}(\code{amount} \mid \code{category=wire})$ on \code{transactions}; hard negatives have one high wire (identical \code{MAX}/$\exists$) and compensatory high card transactions (identical global \code{AVG(amount)}).
-\end{itemize}
-
-Table~\ref{tab:aggregates} shows a decisive separation. Cross-Table Wordification ($n=2$), unconditioned RELAGGS, and existential RSD/TreeLiker all sit near chance ($\WRAcc \le 0.031$, AUROC $\le 0.584$). Existential-only \SQRT{} captures partial signal ($0.113$ / $0.133$), whereas \textbf{\SQRT{} (Gated Mean)} and \textbf{\SQRT{}-Hybrid} achieve a perfect \textbf{$0.188 \pm 0.000$ WRAcc and $1.000 \pm 0.000$ AUROC} across all seeds on both tasks, with \SQRT{}-Hybrid automatically upweighting its conditional \code{AVG} gate ($\pi_{\text{mean}} = 0.42\text{--}0.44$).
-
-\begin{table}[tb]
-\centering
-\caption{Complex-aggregate benchmarks over a linked child table (Mean $\pm$ SD, 3 seeds; ceiling WRAcc $0.188$).}
-\label{tab:aggregates}
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{lcccc}
-\toprule
- & \multicolumn{2}{c}{\textbf{\code{agg\_count} ($\code{COUNT} \ge 3$)}} & \multicolumn{2}{c}{\textbf{\code{agg\_avg} (Cond.\ $\code{AVG}$)}} \\
-\cmidrule(lr){2-3} \cmidrule(lr){4-5}
-\textbf{Method} & Test WRAcc & Test AUROC & Test WRAcc & Test AUROC \\
-\midrule
-Cross-Table Wordification ($n=2$) & $0.021 \pm 0.003$ & $0.556 \pm 0.007$ & $0.031 \pm 0.004$ & $0.584 \pm 0.009$ \\
-RELAGGS (Uncond.\ Aggregates) & $-0.005 \pm 0.004$ & $0.488 \pm 0.012$ & $-0.001 \pm 0.016$ & $0.498 \pm 0.041$ \\
-RSD / TreeLiker (Existential) & $0.021 \pm 0.003$ & $0.556 \pm 0.007$ & $0.022 \pm 0.014$ & $0.560 \pm 0.037$ \\
-\midrule
-\SQRT{} (Existential only) & $0.113 \pm 0.037$ & $0.942 \pm 0.034$ & $0.133 \pm 0.041$ & $0.886 \pm 0.142$ \\
-\SQRT{} (Gated Mean / \code{AVG}) & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{1.000 \pm 0.000}$ & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{1.000 \pm 0.000}$ \\
-\textbf{\SQRT{}-Hybrid (Auto-Mix)} & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{1.000 \pm 0.000}$ & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{1.000 \pm 0.000}$ \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
-\subsection{General Exceptional Model Mining: Correlation EMM and Slope EMM}
-
-We evaluate EMM across two distinct model classes---Correlation EMM (synthetic relational and real Windsor Housing) and Regression-Slope EMM---comparing directly against a Wordification + Beam-Search EMM baseline.
-
-\paragraph{1. Synthetic Relational Correlation EMM (\code{patients} $\to$ \code{biomarkers}, Table~\ref{tab:emm_all}).}
-Two continuous clinical targets $(Y_1, Y_2)$ have zero mean and near-zero correlation ($\rho \approx 0.0$) globally, jumping to $\rho = +0.88$ inside \code{subgroup\_1(X) :- has\_biomarkers(X, B1), assay(B1, lipid), status(B1, elevated).} Unigram Wordification ($n=1$) + Corr-EMM collapses ($\text{EMM} = 0.008$, Jaccard $0.145$, F1 $0.00$), while \SQRT{} recovers the exact relational subgroup (\textbf{Jaccard $= 1.000 \pm 0.000$}, $\hat{\rho}_{\text{in}} = 0.868$ vs.\ $\hat{\rho}_{\text{out}} = 0.005$, F1 $0.93 \pm 0.09$), matching compound Wordification ($n=2$) without enumerating pairs.
-
-\paragraph{2. Real Windsor Housing Correlation EMM ($N=546$, Table~\ref{tab:emm_all}).}
-On the canonical Windsor Housing dataset~\cite{leman2008emm,vanleeuwen2012dssd,duivesteijn2016emm}, the global Pearson correlation between \code{lotsize} and \code{price} is $r = +0.536$. Across 5-fold CV and all three EMM directions (\code{abs}, \code{lower}, \code{higher}), \SQRT{} outperforms Wordification ($n=1, 2$) + Corr-EMM by \textbf{$2.2\times$ to $7.8\times$} out-of-sample! For example:
-\begin{lstlisting}[language=Prolog]
-% Weakened lotsize-price correlation (test r_in = 0.445 vs r_out = 0.624):
-subgroup_low_corr(X) :-
-    houses_driveway(X, yes), houses_prefarea(X, no),
-    houses_stories(X, 2), houses_bedrooms(X, 3).
-
-% Strengthened lotsize-price correlation (test r_in = 0.616 vs r_out = 0.426):
-subgroup_high_corr(X) :-
-    houses_stories(X, 1), houses_gashw(X, no),
-    houses_bathrms(X, 1), houses_recroom(X, no).
-\end{lstlisting}
-
-\paragraph{3. Regression-Slope EMM.}
-On a 2-table regression-slope benchmark where mean $Y$ is identical everywhere and only the $T \to Y$ slope shifts from $0.2$ to $2.2$ inside a primed NF-$\kappa$B subgroup, \SQRT{}-EMM achieves \textbf{Jaccard $= 1.000 \pm 0.000$}, \textbf{AUROC $= 1.000 \pm 0.000$}, test slope difference $\Delta\hat{\beta} = 2.001 \pm 0.022$ (true $2.0$), and \textbf{Rule F1 $= 0.93 \pm 0.09$}.
-
-\begin{table}[tb]
-\centering
-\caption{Correlation EMM results on Synthetic Relational (\code{patients} $\to$ \code{biomarkers}, 3 seeds) and Real Windsor Housing (\code{price} vs.\ \code{lotsize}, $N=546$, 5-fold CV). Reports out-of-sample $\hat{\rho}_{\text{in}}$, $\hat{\rho}_{\text{out}}$, and EMM quality $\bar{s}(1-\bar{s})|\hat{\rho}_{\text{in}} - \hat{\rho}_{\text{out}}|$.}
-\label{tab:emm_all}
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{llcccc}
-\toprule
-\textbf{Dataset (Direction)} & \textbf{Method} & \textbf{Test $\hat{\rho}_{\text{in}}$} & \textbf{Test $\hat{\rho}_{\text{out}}$} & \textbf{Test EMM Score} & \textbf{Jaccard / F1} \\
-\midrule
-\multirow{3}{*}{Synth.\ Rel.\ (\code{higher})}
-  & Wordification ($n=1$) + EMM & $0.255 \pm 0.104$ & $0.224 \pm 0.079$ & $0.008 \pm 0.011$ & $0.145$ / $0.00$ \\
-  & Wordification ($n=2$) + EMM & $0.868 \pm 0.008$ & $0.005 \pm 0.061$ & $\mathbf{0.162 \pm 0.011}$ & $\mathbf{1.000}$ / $\mathbf{1.00}$ \\
-  & \textbf{\SQRT{} (Corr-EMM)} & $\mathbf{0.868 \pm 0.008}$ & $\mathbf{0.005 \pm 0.061}$ & $\mathbf{0.162 \pm 0.011}$ & $\mathbf{1.000}$ / $0.93$ \\
-\midrule
-\multirow{3}{*}{Windsor Housing (\code{abs})}
-  & Wordification ($n=1$) + EMM & $0.483 \pm 0.080$ & $0.563 \pm 0.055$ & $0.024 \pm 0.021$ & --- \\
-  & Wordification ($n=2$) + EMM & $0.483 \pm 0.080$ & $0.563 \pm 0.055$ & $0.025 \pm 0.026$ & --- \\
-  & \textbf{\SQRT{} (Corr-EMM)} & $0.434 \pm 0.167$ & $0.506 \pm 0.105$ & $\mathbf{0.054 \pm 0.028}$ & --- \\
-\midrule
-\multirow{3}{*}{Windsor Housing (\code{lower})}
-  & Wordification ($n=1$) + EMM & $0.483 \pm 0.080$ & $0.563 \pm 0.055$ & $0.020 \pm 0.024$ & --- \\
-  & Wordification ($n=2$) + EMM & $0.474 \pm 0.072$ & $0.556 \pm 0.061$ & $0.017 \pm 0.027$ & --- \\
-  & \textbf{\SQRT{} (Corr-EMM)} & $\mathbf{0.445 \pm 0.101}$ & $\mathbf{0.624 \pm 0.117}$ & $\mathbf{0.040 \pm 0.034}$ & --- \\
-\midrule
-\multirow{3}{*}{Windsor Housing (\code{higher})}
-  & Wordification ($n=1$) + EMM & $0.509 \pm 0.041$ & $0.493 \pm 0.136$ & $0.006 \pm 0.011$ & --- \\
-  & Wordification ($n=2$) + EMM & $0.509 \pm 0.041$ & $0.493 \pm 0.136$ & $0.006 \pm 0.011$ & --- \\
-  & \textbf{\SQRT{} (Corr-EMM)} & $\mathbf{0.616 \pm 0.095}$ & $\mathbf{0.426 \pm 0.076}$ & $\mathbf{0.047 \pm 0.041}$ & --- \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
-\subsection{Scientific Language Bias and MDL Stopping}
-
-\paragraph{Cross-Cutting Zoo (Table~\ref{tab:zoo}).}
-Unconditioned Wordification and \SQRT{} latch onto sex (\code{subgroup\_1(X) :- sex\_label(X, male).}, NMI $1.000$ and $0.253$, F1 $0.00$). Deconfounded \SQRT{} with shift-invariant logit orthogonality recovers the exact cross-cutting 2-hop morphological rule on every seed (\textbf{Jaccard $= 1.000 \pm 0.000$}, \textbf{Max NMI$(Z) = 0.002 \pm 0.002$}, F1 $0.80 \pm 0.00$).
-
-\paragraph{Actionable vs.\ Passenger (Table~\ref{tab:actionable}).}
-In the \emph{Aligned} regime, raising $\lambda_{\text{cost}}$ steers \SQRT{} from passengers to the actionable driver \code{TF\_driver\_A} (rollout cost $1.522 \to 0.200$, F1 $0.50 \to 1.00$). In the \emph{Surprise} regime where the prior is wrong, Hard ILP filtering breaks ($\WRAcc = 0.018$, F1 $0.44$), whereas soft-cost \SQRT{} ($\lambda_{\text{cost}} = 0.015\text{--}0.03$) overrides the prior and recovers \code{LOC\_unchar\_U} ($\WRAcc = 0.134$, F1 $1.00$).
-
-\paragraph{Planted-$K^*$ MDL Robustness (Table~\ref{tab:mdl}).}
-Under search budget $K_{\max}=5$, \SQRT{}+MDL halts at $\hat{K}=0.00$ on pure noise ($K^*=0$), finds exact $\hat{K}=1.00$ and $3.00$ on $K^*=1, 3$ (yielding distinct invented predicates \code{subgroup\_1(X)}, \code{subgroup\_2(X)}, \code{subgroup\_3(X)}), and attains $1.00$ precision ($\hat{K}=1.67$, F1 $0.89$) on $K^*=2$.
-
-\begin{table}[tb]
-\centering
-\caption{Cross-Cutting Zoo (nuisance-orthogonal characterization; Mean $\pm$ SD, 3 seeds).}
-\label{tab:zoo}
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{lcccc}
-\toprule
-\textbf{Method} & \textbf{Jaccard($S^*$)} & \textbf{Max NMI($Z$)} & \textbf{Resid WRAcc} & \textbf{Rule F1} \\
-\midrule
-Wordification ($n=2$, Unconditioned) & $0.194 \pm 0.017$ & $1.000 \pm 0.000$ & $0.107 \pm 0.010$ & $0.00 \pm 0.00$ \\
-Wordification ($n=2$, Residualized) & $0.130 \pm 0.023$ & $0.045 \pm 0.057$ & $-0.009 \pm 0.005$ & $0.00 \pm 0.00$ \\
-\SQRT{} (Unconditioned) & $0.211 \pm 0.020$ & $0.253 \pm 0.084$ & $0.121 \pm 0.004$ & $0.00 \pm 0.00$ \\
-\textbf{\SQRT{} (Deconfounded + Logit Orth)} & $\mathbf{1.000 \pm 0.000}$ & $\mathbf{0.002 \pm 0.002}$ & $\mathbf{0.042 \pm 0.003}$ & $\mathbf{0.80 \pm 0.00}$ \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
-\begin{table}[tb]
-\centering
-\caption{Actionable vs.\ Passenger Pareto sweep (left) and Planted-$K^*$ MDL robustness at $K_{\max}=5$ (right; Mean $\pm$ SD, 3 seeds).}
-\label{tab:actionable}
-\label{tab:mdl}
-\begin{minipage}[t]{0.52\linewidth}
-\centering
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{llcc}
-\toprule
-\textbf{Reg.} & \textbf{Method} & \textbf{WRAcc} & \textbf{Cost / F1} \\
-\midrule
-\multirow{4}{*}{Align}
-  & Hard ILP & $0.114$ & --- / $1.00$ \\
-  & \SQRT{} ($0.0$) & $0.127$ & $1.52$ / $0.50$ \\
-  & \SQRT{} ($0.03$) & $0.118$ & $0.23$ / $0.83$ \\
-  & \SQRT{} ($0.06$) & $0.114$ & $\mathbf{0.20}$ / $\mathbf{1.00}$ \\
-\midrule
-\multirow{4}{*}{Surp.}
-  & Hard ILP & $0.018$ & --- / $0.44$ \\
-  & \SQRT{} ($0.0$) & $0.134$ & $1.65$ / $1.00$ \\
-  & \SQRT{} ($0.015$) & $\mathbf{0.134}$ & $0.66$ / $\mathbf{1.00}$ \\
-  & \SQRT{} ($0.03$) & $0.086$ & $0.50$ / $0.83$ \\
-\bottomrule
-\end{tabular}}
-\end{minipage}\hfill
-\begin{minipage}[t]{0.46\linewidth}
-\centering
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{ccccc}
-\toprule
-$K^*$ & $\hat{K}$ & \textbf{Hard WRAcc} & \textbf{Gain (b)} & \textbf{F1} \\
-\midrule
-0 & $\mathbf{0.00}$ & $0.000$ & $0.0$ & $\mathbf{1.00}$ \\
-1 & $\mathbf{1.00}$ & $0.112$ & $+258.9$ & $\mathbf{1.00}$ \\
-2 & $1.67$ & $0.153$ & $+314.7$ & $0.89$ \\
-3 & $\mathbf{3.00}$ & $0.187$ & $+401.6$ & $0.89$ \\
-\bottomrule
-\end{tabular}}
-\end{minipage}
-\end{table}
-
-\subsection{Nine Real-World Subgroup Benchmarks (With Expanded Baselines \& Hybrid Aggregates)}
-
-Table~\ref{tab:real} and Figure~\ref{fig:real} compare \SQRT{} (both Existential and Hybrid-Aggregate modes) against Wordification (intra-row and cross-table), RELAGGS, RSD/TreeLiker, and PropStar across all nine real binary-target benchmarks:
-\begin{itemize}
-  \item \textbf{Hybrid aggregates boost real multi-table benchmarks:} Adding differentiable conditional \code{AVG}/\code{COUNT} heads (\textbf{\SQRT{}-Hybrid}) improves over existential \SQRT{} on 5 of 6 multi-table relational datasets, beating \emph{every} baseline on \code{Mutagenesis-188} ($0.174$ vs.\ $0.168$), \code{Carcinogenesis} ($0.062$ vs.\ $0.035$ PropStar, $0.033$ RELAGGS, $0.000$ Cross-Word---more than doubling existential \SQRT{}'s $0.025$!), and \code{IMDb Top} ($0.113$ vs.\ $0.112$ Cross-Word, $0.100$ RELAGGS, $0.097$ RSD/TreeLiker). Chemically, carcinogenicity depends on aggregate atom/bond proportions rather than a single witness atom.
-  \item \textbf{Medium-to-large SSD++/DSSD datasets ($N \ge 500$):} \SQRT{} sweeps \code{Breast Cancer} ($0.211$), \code{Tic-Tac-Toe} ($0.219$, AUROC $0.998$), and \code{Mushroom} (ceiling $0.250$, AUROC $1.000$), with MDL extracting 1--2 crisp Prolog rules ($+50.6$ to $+1{,}189.1$ test bits).
-  \item \textbf{Tiny ILP datasets ($N \le 200$):} On \code{Trains} ($N=20$), \code{Mutagenesis-42} ($N=42$), and \code{Zendo2-10\%} ($N=200$), discrete methods (Wordification, RELAGGS, RSD/TreeLiker) show lower WRAcc variance than a Transformer trained on tens of examples, though \SQRT{} still achieves top AUROC on \code{Mutagenesis-188} ($0.934$) and \code{Zendo2-10\%} ($0.783$).
-\end{itemize}
-
-\begin{table}[tb]
-\centering
-\caption{5-fold cross-validation across nine real relational, Popper, and SSD++/DSSD benchmarks (Test WRAcc Mean $\pm$ SD). Multi-table benchmarks include Cross-Table Wordification ($n=2$), RELAGGS, RSD/TreeLiker, and \SQRT{}-Hybrid Aggregates.}
-\label{tab:real}
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{lccccccc}
-\toprule
-\textbf{Dataset} & $N$ & \textbf{Cross-W2} & \textbf{RELAGGS} & \textbf{RSD/TreeL.} & \textbf{PropStar} & \textbf{\SQRT{} (Ex.)} & \textbf{\SQRT{}-Hybrid} \\
-\midrule
-Trains & 20 & $0.025 \pm 0.094$ & $\mathbf{0.125 \pm 0.079}$ & $0.050 \pm 0.061$ & $0.100 \pm 0.094$ & $0.050 \pm 0.203$ & $0.075 \pm 0.187$ \\
-Mutag-42 & 42 & $\mathbf{0.071 \pm 0.060}$ & $\mathbf{0.071 \pm 0.076}$ & $0.041 \pm 0.069$ & $0.030 \pm 0.059$ & $0.050 \pm 0.044$ & $0.058 \pm 0.039$ \\
-Mutag-188 & 188 & $0.168 \pm 0.017$ & $0.168 \pm 0.017$ & $0.168 \pm 0.017$ & $0.150 \pm 0.028$ & $0.161 \pm 0.036$ & $\mathbf{0.174 \pm 0.025}$ \\
-Carcinog. & 329 & $0.000 \pm 0.023$ & $0.033 \pm 0.010$ & $-0.009 \pm 0.033$ & $0.035 \pm 0.026$ & $0.025 \pm 0.030$ & $\mathbf{0.062 \pm 0.032}$ \\
-IMDb Top & 166 & $0.112 \pm 0.020$ & $0.100 \pm 0.038$ & $0.097 \pm 0.020$ & $0.095 \pm 0.024$ & $0.097 \pm 0.024$ & $\mathbf{0.113 \pm 0.028}$ \\
-Zendo2-10\% & 200 & $\mathbf{0.150 \pm 0.018}$ & $\mathbf{0.150 \pm 0.018}$ & $\mathbf{0.150 \pm 0.018}$ & $0.081 \pm 0.057$ & $0.085 \pm 0.046$ & $0.080 \pm 0.034$ \\
-\midrule
-Breast Ca. & 569 & $0.150 \pm 0.005$ & --- & --- & $0.201 \pm 0.008$ & $\mathbf{0.211 \pm 0.007}$ & --- \\
-Tic-Tac-Toe & 958 & $0.070 \pm 0.017$ & --- & --- & $0.217 \pm 0.004$ & $\mathbf{0.219 \pm 0.004}$ & --- \\
-Mushroom & 8124 & $0.194 \pm 0.004$ & --- & --- & $0.249 \pm 0.000$ & $\mathbf{0.250 \pm 0.000}$ & --- \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
-\begin{figure}[tb]
-  \centering
-  \includegraphics[width=\linewidth]{figures/fig4_real_benchmarks_wracc.pdf}
-  \caption{Test WRAcc (Mean $\pm$ SD, 5-fold CV) comparing all evaluated baselines---\code{Prop $\to$ DSSD}, \code{Prop $\to$ SSD++}, RELAGGS, RSD/TreeLiker, Popper-Noisy, PropStar, and \SQRT{} (\SQRT{}-Hybrid on multi-table benchmarks)---across (a)~five multi-table relational datasets and (b)~three propositional SSD++/DSSD datasets.}
-  \label{fig:real}
-\end{figure}
-
-\subsection{Explicit Two-Stage SD (Propositionalization $\to$ DSSD / SSD++) and First-Order ILP (Metagol \& Noisy Popper-ILP)}
-\label{sec:sd_ilp_compare}
-
-A natural question is how \SQRT{} compares directly against modern propositional subgroup-set learners---specifically \textbf{DSSD}~\cite{vanleeuwen2012dssd} and \textbf{SSD++}~\cite{proenca2022robust}---and against first-order Inductive Logic Programming (ILP) systems such as \textbf{Metagol}~\cite{muggleton2015metagol} and \textbf{Popper}~\cite{cropper2021popper}. Comparing all three families side by side exposes two structural boundaries:
-\begin{enumerate}
-  \item \textbf{DSSD and SSD++ require an explicit Stage-1 propositionalizer on relational databases.} Neither algorithm accepts multi-table foreign-key schemas natively. We therefore make the two-stage pipeline completely explicit---\code{Stage~1 (Propositionalizer)} $\to$ \code{Stage~2 (DSSD or SSD++)}---testing atomic Wordification (\code{W1}), Cross-Table Wordification (\code{Cross2}), and direct one-hot encoding on single-table datasets, while reporting Stage-1 feature dimensionality.
-  \item \textbf{First-order ILP operates natively on relational tables, but collides with noise and with the classification-vs.-SD distinction.} We execute \textbf{real SWI-Prolog Metagol} (\code{metagol.pl} with \code{ident}, \code{conj}, \code{precon}, and \code{chain} metarules) directly on exported Prolog facts, alongside a \textbf{Noisy Popper-ILP} baseline (Generate-Test-Constrain over first-order clauses maximizing classification accuracy $\mathrm{TP}+\mathrm{TN}$ with branch-and-bound specialization pruning, as in MaxSynth~\cite{hocquette2024maxsynth}).
+Observe what happens under standard relational propositionalization methods on Table~\ref{tab:sam-alex}:
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Atomic Wordification ($n=1$) and PropStar}~\cite{perovsek2015wordification,lavrac2020propositionalization}: unfolding each attribute into a standalone word-item (\emph{witem}) yields identical bags for Sam and Alex:
+  \begin{multline*}
+    \Phi_{\mathrm{Word}}(\text{Sam}) = \Phi_{\mathrm{Word}}(\text{Alex}) = \\
+    \{\texttt{rel\_role\_mother},\, \texttt{rel\_role\_brother},\, \texttt{rel\_occ\_doctor},\, \dots\}.
+  \end{multline*}
+  Because row identifiers (\texttt{r1}--\texttt{r4}) are discarded \emph{before} predicates are combined, no downstream classifier or subgroup miner can distinguish Sam from Alex.
+  \item \textbf{Compound Wordification ($n=2, 3$)}~\cite{perovsek2015wordification}: to preserve co-reference, Wordification concatenates attributes along foreign-key paths into compound witems---for example, across 2 tables: \texttt{rel\_role\_mother\_\_AND\_\_rel\_occ\_doctor}, or across 3 tables: \texttt{rel\_role\_mother\_\_FK\_\_work\_dept\_oncology}. Across $T$ tables with $C$ attributes each, materializing all $k$-way compound witems grows as $O((TC)^k)$. In Section~\ref{sec:exp-scaling}, varying distractors $C$ from $2$ to $24$ drives 3-way Wordification from $815$ to $201{,}983$ features, whereas the atomic vocabulary grows linearly from $22$ to $110$ tokens.
+  \item \textbf{Existential vs. Aggregate Limits}: Purely existential logic cannot express numeric or cardinality conditions over child rows, such as \emph{``at least 3 flagged wire orders''} or \emph{``average constructor championship points $\le 7.0$ for winless constructors''}. Traditional aggregate propositionalizers such as RELAGGS~\cite{krogel2001relaggs} compute unconditional per-table aggregates (e.g., global \texttt{AVG(amount)}), which fail whenever the aggregate must be filtered by a row-level condition~\cite{vanassche2006forf}.
 \end{enumerate}
 
-\paragraph{1. Noise Sensitivity and Probabilistic Risk Cohorts (Table~\ref{tab:noise_ilp}, Figure~\ref{fig:noise_ilp}).}
-We evaluate all methods on the 3-table co-reference task ($d=2$, $C=4$, $N=1{,}500$) under $0\%, 5\%, 15\%, 25\%$ symmetric label-flip noise, plus a classic \emph{probabilistic subgroup discovery} regime where $P(y=1 \mid S^*) = 0.45$ versus $P(y=1 \mid \neg S^*) = 0.10$ ($4.5\times$ lift, yet below $50\%$ absolute purity):
-\begin{itemize}
-  \item \textbf{Real Metagol excels at 0\% noise, then collapses immediately:} At $0\%$ noise, SWI-Prolog Metagol solves $3/3$ seeds in $0.9\text{--}2.5$\,s ($\WRAcc = 0.188$) by inventing exact intermediate predicates:
-\begin{lstlisting}[language=Prolog]
-% Real SWI-Prolog Metagol output on 3-table d=2 (0% noise):
-target(A)   :- has_relatives(A, B), target_1(B).
-target_1(A) :- relatives_role_mother(A), target_2(A).
-target_2(A) :- has_workplaces(A, B), workplaces_org_type_hospital(B).
-\end{lstlisting}
-  Yet at just \textbf{$5\%$ noise} (and $15\%$, $25\%$, and probabilistic lift), exact consistency fails completely ($0/3$ solved, $\WRAcc = 0.000$).
-  \item \textbf{Noisy Popper-ILP survives flip noise, but fails probabilistic subgroup discovery:} Maximizing $\mathrm{TP}+\mathrm{TN}$ handles symmetric flip noise up to $25\%$ (since $P(y=1 \mid S^*) = 0.75 > 0.50$), yet \textbf{collapses on \code{Prob.\ 45\% vs.\ 10\%} ($\WRAcc = 0.005$)}! Because $0.45 < 0.50$, predicting $y=1$ on $S^*$ incurs more false positives than true positives, so classification-accuracy ILP prefers the empty rule---illustrating why classification ILP is fundamentally distinct from subgroup discovery.
-  \item \textbf{Stage-1 gating of DSSD/SSD++ vs.\ \SQRT{}'s noise-variance trade-off:} Under atomic Stage-1 propositionalization (\code{W1 $\to$ SSD++}, dim $46$), SSD++ scores $0.000$ across all five regimes because Stage~1 erased entity co-reference. With \code{Cross2} Stage~1 (dim $991$, already $21.5\times$ wider than atomic tokens at $C=4$), both \code{Cross2 $\to$ DSSD} and \code{Cross2 $\to$ SSD++} handle noise and probabilistic lift cleanly. End-to-end \SQRT{} (using only the $46$ atomic tokens) matches the exact ceiling on $3/3$ seeds at $0\%$ and $5\%$ noise (Rule F1 $1.00$), recovers the exact 3-table Prolog clause on $2/3$ seeds at $15\%$ and $25\%$ noise, and on $1/3$ seeds on low-SNR \code{Prob.\ 45\% vs.\ 10\%} (hitting exact $\WRAcc = 0.053$, Jaccard $0.990$, F1 $1.00$ on seed 42, while two seeds overfit noisy labels at $N=1{,}500$).
-\end{itemize}
+\subsection{Characterization, Subjectivity, and Scientific Language Bias}
+\label{sec:language-bias}
 
-\begin{table}[tb]
-\centering
-\caption{Noise sensitivity ($0\%\text{--}25\%$ flip noise) and probabilistic risk-cohort discovery ($P(y=1\mid S^*)=0.45$ vs.\ $0.10$) on 3-table $d=2$ ($N=1{,}500$, $C=4$, Test WRAcc Mean $\pm$ SD across 3 seeds). Stage-1 feature dimensions: \code{W1} $=46$, \code{Cross2} $=991$; \SQRT{} uses $46$ atomic tokens end-to-end.}
-\label{tab:noise_ilp}
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{lcccccc}
-\toprule
-\textbf{Regime} & \textbf{Real Metagol} & \textbf{Popper-Noisy} & \textbf{W1 $\to$ SSD++} & \textbf{Cross2 $\to$ DSSD} & \textbf{Cross2 $\to$ SSD++} & \textbf{\SQRT{} (End-to-End)} \\
-\midrule
-$0\%$ noise & $\mathbf{0.188 \pm 0.000}$ (3/3) & $\mathbf{0.188 \pm 0.000}$ & $0.000 \pm 0.000$ & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{0.188 \pm 0.000}$ & $\mathbf{0.188 \pm 0.000}$ (3/3 F1=1) \\
-$5\%$ noise & $0.000 \pm 0.000$ (0/3) & $\mathbf{0.171 \pm 0.005}$ & $0.000 \pm 0.000$ & $\mathbf{0.171 \pm 0.005}$ & $\mathbf{0.171 \pm 0.005}$ & $\mathbf{0.171 \pm 0.005}$ (3/3 F1=1) \\
-$15\%$ noise & $0.000 \pm 0.000$ (0/3) & $\mathbf{0.130 \pm 0.002}$ & $0.000 \pm 0.000$ & $\mathbf{0.130 \pm 0.002}$ & $\mathbf{0.130 \pm 0.002}$ & $0.091 \pm 0.053$ (2/3 F1=1) \\
-$25\%$ noise & $0.000 \pm 0.000$ (0/3) & $\mathbf{0.090 \pm 0.013}$ & $0.000 \pm 0.000$ & $\mathbf{0.090 \pm 0.013}$ & $\mathbf{0.090 \pm 0.013}$ & $0.048 \pm 0.043$ (2/3 F1=1) \\
-Prob.\ 45\% vs.\ 10\% & $0.000 \pm 0.000$ (0/3) & $0.005 \pm 0.002$ & $0.000 \pm 0.000$ & $\mathbf{0.065 \pm 0.008}$ & $\mathbf{0.065 \pm 0.008}$ & $0.010 \pm 0.032$ (1/3 F1=1) \\
-\bottomrule
-\end{tabular}}
-\end{table}
+A second motivation for investigating differentiable relational subgroup discovery comes from scientific characterization. Unlike benchmark classification where labels are fixed and exhaustive, scientific characterization depends on \emph{pertinence}. Consider an analogy from zoology: an unsupervised learner observing a herd of elephants will naturally partition them along high-variance demographic axes (male vs.\ female, juvenile vs.\ adult), whereas a taxonomist seeks cross-cutting morphological traits distinguishing African from Indian elephants. Similarly, in single-cell transcriptomics or biomedical cohorts, sequencing batch, donor sex, and downstream passenger markers often explain far more variance than an upstream, experimentally actionable mechanism.
 
-\begin{figure}[tb]
-  \centering
-  \includegraphics[width=\linewidth]{figures/fig5_noise_and_prob_ilp.pdf}
-  \caption{Head-to-head comparison of real SWI-Prolog Metagol, Noisy Popper-ILP, two-stage \code{W1/Cross2 $\to$ SSD++}, and end-to-end \SQRT{} under $0\%\text{--}25\%$ label noise and probabilistic lift ($P(y=1\mid S^*)=0.45$ vs.\ $0.10$). Exact ILP collapses at $\ge 5\%$ noise, while classification-accuracy ILP fails whenever $P(y=1\mid S^*) < 0.50$.}
-  \label{fig:noise_ilp}
-\end{figure}
+In Inductive Logic Programming (ILP), domain pertinence is encoded via \emph{hard language bias}: mode declarations, metarules, and vocabulary restrictions~\cite{lavrac1994ilp,muggleton2015metagol,cropper2021popper}. Hard bias is effective when domain knowledge is exact, but creates blind spots when priors are misspecified. Differentiable relational architectures offer a natural mechanism to explore \emph{soft language bias}---conditioning out known nuisance covariates via residualized objectives and assigning tunable sparsity costs to non-actionable tokens---while still allowing strong data signals to override priors.
 
-\paragraph{2. Planted-$K^*$ Pattern-Explosion Control (Table~\ref{tab:planted_dssd_ssdpp}).}
-Comparing explicit two-stage SD directly against \SQRT{}+MDL on Planted-$K^*$ ($K^* \in \{0,1,2,3\}$, $K_{\max}=5$) highlights three clear behaviors: (1)~\code{W1 $\to$ SSD++} halts at $\hat{K}=0$ for every $K^*$ (Stage~1 lost co-reference); (2)~fixed-$K$ \code{Cross2 $\to$ DSSD} ($K=5$) always emits all $5$ rules (F1 $0.00\text{--}0.57$), confirming pattern explosion without MDL stopping; and (3)~\code{Cross2 $\to$ SSD++} achieves exact $\hat{K}=K^*$ (F1 $1.00$) once Stage~1 builds $399\text{--}499$ compound features, while end-to-end \SQRT{}+MDL achieves nearly identical stopping discipline ($\hat{K}=0, 1, 1.67, 3$; F1 $0.89\text{--}1.00$) without any Stage-1 compound matrix.
+\subsection{Scope, Methodological Discipline, and Contributions}
+\label{sec:contributions}
 
-\begin{table}[tb]
-\centering
-\caption{Planted-$K^*$ pattern-explosion control ($K_{\max}=5$, Mean $\pm$ SD across 3 seeds): explicit two-stage \code{Prop $\to$ DSSD/SSD++} vs.\ end-to-end \SQRT{}+MDL.}
-\label{tab:planted_dssd_ssdpp}
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{ccccc}
-\toprule
-$K^*$ & \textbf{W1 $\to$ SSD++} ($\hat{K}$ / F1) & \textbf{Cross2 $\to$ DSSD ($K=5$)} ($\hat{K}$ / F1) & \textbf{Cross2 $\to$ SSD++} ($\hat{K}$ / F1, dim) & \textbf{\SQRT{}+MDL (Ours)} ($\hat{K}$ / F1) \\
-\midrule
-0 & $0.00$ / $\mathbf{1.00}$ & $5.00$ / $0.00$ & $0.00$ / $\mathbf{1.00}$ (448) & $\mathbf{0.00}$ / $\mathbf{1.00}$ \\
-1 & $0.00$ / $0.00$ & $5.00$ / $0.33$ & $\mathbf{1.00}$ / $\mathbf{1.00}$ (399) & $\mathbf{1.00}$ / $\mathbf{1.00}$ \\
-2 & $0.00$ / $0.00$ & $5.00$ / $0.57$ & $\mathbf{2.00}$ / $\mathbf{1.00}$ (448) & $1.67$ / $0.89$ \\
-3 & $0.00$ / $0.00$ & $5.00$ / $0.50$ & $\mathbf{3.00}$ / $\mathbf{1.00}$ (499) & $\mathbf{3.00}$ / $0.89$ \\
-\bottomrule
-\end{tabular}}
-\end{table}
+A critical pitfall in neural rule learning is conflating a neural network's \emph{soft prediction score} with the quality of its \emph{extracted symbolic rules}. Because the Bayes-optimal set for $\WRAcc$ is simply $\{x : P(Y{=}1 \mid x) > \bar{y}\}$ (Proposition~\ref{prop:wracc-calibration}), an unconstrained neural network trained on a WRAcc-aligned loss acts as a cost-sensitive black-box classifier. Evaluating that soft network against 1-to-5-rule symbolic baselines produces misleading gains---particularly on disjunctive single-table datasets (such as Mushroom or Tic-Tac-Toe) where no single short conjunction can match the classifier ceiling.
 
-\paragraph{3. Explicit Two-Stage DSSD / SSD++ and ILP on Eight Real Datasets (Table~\ref{tab:real_sd_ilp}).}
-Across eight real datasets (5-fold CV), \textbf{\SQRT{} / \SQRT{}-Hybrid outperforms explicit \code{Prop $\to$ DSSD}, \code{Prop $\to$ SSD++}, \code{Popper-Noisy}, and \code{Metagol} on 6 of 8 datasets}: \code{Mutagenesis-188} ($0.174$ vs.\ $0.168$), \code{Carcinogenesis} ($0.062$ vs.\ $0.030$, where \code{Cross2 $\to$ SSD++} halts at $\hat{K}=0$ and \code{Popper-Noisy} scores $0.000$), \code{IMDb Top} ($0.113$ vs.\ $0.112$, \code{Popper-Noisy} $0.000$), \code{Breast Cancer} ($0.211$ vs.\ $0.193$), \code{Tic-Tac-Toe} ($0.219$ vs.\ $0.134$), and \code{Mushroom} ($0.250$ vs.\ $0.240$). On the two remaining small-$N$ discrete relational datasets, \code{Cross2 $\to$ SSD++} excels on \code{Zendo2-10\%} ($0.182$, $\hat{K}=2.0$, while real Metagol fails $0/5$ under $10\%$ noise), and \code{Cross2 $\to$ DSSD} union leads on tiny 20-row \code{Trains} ($0.125$, where \code{SSD++} halts at $\hat{K}=0$ due to $N_{\text{train}}=16$ and Metagol solves $2/5$ folds by inventing \code{target\_1/1} but times out on $3/5$).
-
-\begin{table}[tb]
-\centering
-\caption{Head-to-head comparison against explicit two-stage \code{Propositionalization $\to$ DSSD} (Top-1 / Set Union), \code{Propositionalization $\to$ SSD++} (Set Union, $\hat{K}$), \code{Popper-Noisy}, and real \code{Metagol} across 8 real datasets (5-fold CV Test WRAcc Mean $\pm$ SD). \SQRT{} shows \SQRT{}-Hybrid on multi-table relational datasets and \SQRT{} on single-table datasets.}
-\label{tab:real_sd_ilp}
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{llccccc}
-\toprule
-\textbf{Dataset} & \textbf{Stage-1 Prop (Dim)} & \textbf{Prop $\to$ DSSD} (Top1 / U) & \textbf{Prop $\to$ SSD++} (U, $\hat{K}$) & \textbf{Popper-Noisy} & \textbf{Metagol} & \textbf{\SQRT{} (Ours)} \\
-\midrule
-Trains ($20$) & Cross2 ($256$) & $0.025$ / $\mathbf{0.125}$ & $0.000$ ($\hat{K}=0.0$) & $0.025 \pm 0.094$ & $0.000$ (2/5) & $0.075 \pm 0.187$ \\
-Mutag-188 & Cross2 ($700$) & $0.168$ / $0.143$ & $0.168 \pm 0.017$ ($1.4$) & $0.164 \pm 0.014$ & --- & $\mathbf{0.174 \pm 0.025}$ \\
-Carcinog. & Cross2 ($419$) & $0.000$ / $0.030$ & $0.000 \pm 0.000$ ($0.0$) & $0.000 \pm 0.000$ & --- & $\mathbf{0.062 \pm 0.032}$ \\
-IMDb Top & Cross2 ($172$) & $0.112$ / $0.107$ & $0.093 \pm 0.027$ ($1.4$) & $0.000 \pm 0.000$ & --- & $\mathbf{0.113 \pm 0.028}$ \\
-Zendo2-10\% & Cross2 ($54$) & $0.150$ / $0.094$ & $\mathbf{0.182 \pm 0.028}$ ($2.0$) & $0.150 \pm 0.018$ & $0.000$ (0/5) & $0.085 \pm 0.046$ \\
-\midrule
-Breast Ca. & Direct ($120$) & $0.150$ / $0.176$ & $0.193 \pm 0.010$ ($2.2$) & $0.152 \pm 0.007$ & --- & $\mathbf{0.211 \pm 0.007}$ \\
-Tic-Tac-Toe & Direct ($27$) & $0.070$ / $0.134$ & $0.072 \pm 0.015$ ($2.0$) & $0.070 \pm 0.017$ & --- & $\mathbf{0.219 \pm 0.004}$ \\
-Mushroom & Direct ($116$) & $0.194$ / $0.227$ & $0.240 \pm 0.000$ ($4.8$) & $0.194 \pm 0.004$ & --- & $\mathbf{0.250 \pm 0.000}$ \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
-\subsection{Computational and Memory Scaling}
-
-Figures~\ref{fig:scaling1} and~\ref{fig:scaling2} compare runtime, peak Python RAM (\code{tracemalloc}), feature dimensionality, and rule-budget scaling across all evaluated families (Wordification $n=1, 2, 3$, Cross-Table Wordification $\to$ DSSD/SSD++, RELAGGS, RSD/TreeLiker, Noisy Popper-ILP, real SWI-Prolog Metagol, PropStar, and \SQRT{}+MDL): (1)~as distractor attributes $C$ grow from $2$ to $24$, Wordification ($n=3$) explodes to $201{,}983$ features ($459.1$\,MB RAM) and \code{Cross2}/RSD-TreeLiker grows quadratically to $5{,}917$ features ($66\text{--}85$\,MB), while \SQRT{} stays at $110$ atomic tokens and $12.2$\,MB ($38\times$ less RAM than $n=3$, $5.4\text{--}7.0\times$ less than \code{Cross2 $\to$ SSD++} and RSD/TreeLiker); (2)~as dataset size $N$ grows from $500$ to $10{,}000$ on 3-table $d=2$, \SQRT{} scales strictly linearly as $O(N)$ ($5.1\text{s} \to 92.6\text{s}$ on CPU) using only $25.1$\,MB RAM---$5.6\times$ lower than \code{Cross2 $\to$ DSSD/SSD++}, RSD/TreeLiker, and Popper-Noisy ($141.9$\,MB) and $3.3\times$ lower than RELAGGS ($82.4$\,MB)---while real Metagol climbs from $3.4$\,s to its $15$\,s timeout at $N=5{,}000$ even with $0\%$ noise; and (3)~on Planted $K^*=2$, both \SQRT{}+MDL and \code{Cross2 $\to$ SSD++} halt cleanly at $\hat{K}=2$, whereas \code{W1 $\to$ SSD++} finds $0$ rules (lost co-reference) and \code{Cross2 $\to$ DSSD} / Fixed-$K$ \SQRT{} keep emitting spurious rules up to $K_{\max}=5$.
-
-\begin{figure}[tb]
-  \centering
-  \includegraphics[width=\linewidth]{figures/fig1_distractor_scaling.pdf}
-  \caption{Scaling with distractor attributes $C$ per table ($N=1{,}000$) across Wordification ($n=1,3$), \code{Cross2 $\to$ SSD++}, RSD/TreeLiker, RELAGGS, Popper-Noisy, real Metagol ($0\%$ noise), PropStar, and \SQRT{}: (a)~combinatorial vocabulary blowup; (b)~peak Python memory (MB, log scale); (c)~wall-clock runtime (log scale).}
-  \label{fig:scaling1}
-\end{figure}
-
-\begin{figure}[tb]
-  \centering
-  \includegraphics[width=\linewidth]{figures/fig2_size_and_rules_scaling.pdf}
-  \caption{Scaling with dataset size $N$ ($C=4$, 3-table $d=2$) and rule budget $K_{\max}$ across all baselines: (a)~runtime scaling (log scale; Metagol hits its $15$\,s cap at $N=5{,}000$); (b)~peak Python RAM (\SQRT{} uses $25.1$\,MB vs.\ $141.9$\,MB for \code{Cross2 $\to$ DSSD/SSD++}, RSD/TreeLiker, and Popper-Noisy, and $82.4$\,MB for RELAGGS); (c)~MDL pattern-explosion control on Planted $K^*=2$.}
-  \label{fig:scaling2}
-\end{figure}
+In this work, we enforce a strict separation throughout: \textbf{every headline subgroup discovery score for \RelSQ{} is computed exclusively by executing its deterministically extracted hard Prolog rule on held-out test entities}, while black-box neural models (PyTorch Geometric R-GCN, PropStar, and \RelSQ{}'s unextracted soft network) are reported separately as \emph{black-box reference ceilings}. Our concrete contributions are threefold:
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Formal Characterization of Schema-Masked Relational Attention (Section~\ref{sec:theory}):} We prove (a) exact pre-join co-reference collapse for atomic and pairwise bags, (b) that $L$-layer 1-hop schema-masked attention has \emph{linear-$L$} relational hop reach (clarifying why it differs from repeated-squaring Chain composition in Metagol), and (c) the exact base-rate threshold property of prior-balanced WRAcc-aligned cross-entropy---including why it induces a classifier ceiling unless followed by hard rule extraction.
+  \item \textbf{\RelSQ{} with Executable Existential and Conditional-Aggregate Prolog Extraction (Section~\ref{sec:method}):} We formulate a permutation-invariant, schema-masked Transformer over entity-indexed atomic tokens with dual existential/aggregate pooling, paired with two deterministic post-hoc Prolog extractors: a table-aligned Prim witness-tree extractor for multi-table existential conjunctions, and an executable conditional-aggregate extractor emitting \texttt{aggregate\_all(count, ...)} and \texttt{findall(..., avg\_list(L, Avg), ...)} clauses directly evaluated on held-out databases.
+  \item \textbf{Parity Evaluation Against Official Upstream Implementations and Honest Failure Analysis (Sections~\ref{sec:experiments}--\ref{sec:discussion}):} We benchmark \RelSQ{} against \emph{official upstream implementations} of Popper~5.0 (\texttt{--noisy} MaxSynth), Metagol, RuleList (SSD++), \texttt{pysubgroup}~2.0 (DSSD and EMM), and PyTorch Geometric R-GCN---plus count-preserving Wordification, RELAGGS, and conditional-aggregate propositionalization---across 10-seed controlled suites, 11 real/puzzle benchmarks including two multi-table tasks from RelBench \texttt{rel-f1} (up to $N=4{,}000$, 6 tables), DFD-validated EMM, and true isolated-subprocess OS peak RSS (\texttt{ru\_maxrss}). We provide a candid engineering discussion of both advantages and clear failure modes.
+\end{enumerate}
 
 % ============================================================================
-\section{Discussion, Limitations, and Conclusion}
+\section{Background and Related Work}
+\label{sec:related}
+
+Our work sits at the intersection of four mature research lines: relational propositionalization, subgroup discovery and EMM, inductive logic programming, and neural relational representation learning.
+
+\subsection{Relational Propositionalization and Complex Aggregates}
+Propositionalization transforms a multi-table relational database into a single attribute-value table suitable for propositional learners~\cite{kramer2001propositionalization}. Early systems such as LINUS~\cite{lavrac1991linus} and its successors transformed constrained logic programs into propositional features. WARMR~\cite{dehaspe1999warmr} and Aleph~\cite{srinivasan2001aleph} construct frequent Datalog queries as binary features, while RSD~\cite{zelezny2006rsd} generates existentially quantified first-order features specifically tailored for relational subgroup discovery. HiFi~\cite{kuzelka2008hifi} and TreeLiker~\cite{kuzelka2011treeliker} scale tree-shaped relational feature construction via monotone reducibility and block-wise redundancy elimination.
+
+To capture cardinality and numeric summaries across one-to-many joins, aggregate propositionalizers were developed. Knobbe et al.~\cite{knobbe2001propositionalisation} and RELAGGS~\cite{krogel2001relaggs} compute unconditional SQL-style aggregates (\texttt{COUNT}, \texttt{MIN}, \texttt{MAX}, \texttt{AVG}, \texttt{SUM}) per linked table, and Perlich and Provost~\cite{perlich2006aggregation} analyzed distribution-based relational aggregation. Crucially, Van Assche, Vens, Blockeel, and D\v{z}eroski~\cite{vanassche2006forf} introduced \emph{complex (conditional) aggregates} inside First-Order Random Forests---aggregating only over child rows satisfying a local selection condition (e.g., average amount \emph{given} channel is wire)---and Deep Feature Synthesis (DFS)~\cite{kanter2015dfs} later automated multi-hop relational feature engineering across database schemas.
+
+Wordification~\cite{perovsek2015wordification} takes an information-retrieval perspective, unfolding relational joins into synthetic word-items (\emph{witems}) represented as bag-of-words documents. Importantly, the official \texttt{python-rdm} implementation preserves full term frequencies (TF) and TF-IDF weights rather than reducing witems to binary presence/absence, which means $n=2$ Wordification with counts can directly represent conditional-count thresholds over single-table child attributes. Lavra\v{c} et al.~\cite{lavrac2020propositionalization,lavrac2021representation} unified propositionalization and neural embeddings as ``two sides of the same coin,'' introducing PropStar, which embeds Wordification bags via StarSpace~\cite{wu2018starspace}. Because StarSpace averages unigram witem embeddings, PropStar inherits pre-join co-reference loss.
+
+\subsection{Subgroup Discovery, DSSD, SSD++, EMM, and False Discovery Validation}
+Classical subgroup discovery algorithms include CN2-SD~\cite{lavrac2004cn2sd} (which adapts covering via multiplicative example reweighting and WRAcc) and beam-search implementations such as \texttt{pysubgroup}~\cite{lemmerich2018pysubgroup}. Because standard top-$k$ beam search often returns near-duplicate subgroups, van Leeuwen and Knobbe~\cite{vanleeuwen2012dssd} proposed Diverse Subgroup Set Discovery (DSSD), which incorporates cover-based and description-based diversity penalties into beam selection. To control the number of discovered rules automatically without fixing $K$ a priori, Proen\c{c}a et al.~\cite{proenca2021robust,proenca2022robust} introduced SSD++ (\texttt{RuleList}), using Minimum Description Length (MDL)~\cite{rissanen1983universal} to select a compact, statistically justified ordered list of subgroups.
+
+Exceptional Model Mining (EMM)~\cite{leman2008emm,duivesteijn2016emm} extends SD to complex target models, including correlation models (e.g., lot size vs.\ sale price in Windsor housing), regression slopes, and multi-label distributions. Because searching over large pattern spaces can easily produce spurious local deviations on small samples, Duivesteijn and Knobbe~\cite{duivesteijn2011dfd} introduced the \textbf{Distribution of False Discoveries (DFD)} framework, validating discovered EMM scores against an empirical null distribution generated by randomized target assignments or random subsets of matched size. Recent differentiable SD work includes Syflow~\cite{xu2024syflow}, which discovers exceptional subgroups end-to-end on tabular data by maximizing KL-divergence through normalizing flows.
+
+\subsection{Inductive Logic Programming and Neural Relational Learning}
+Inductive Logic Programming (ILP) learns explicit first-order logic programs directly without an intermediate propositionalization matrix~\cite{lavrac1994ilp}. Metagol~\cite{muggleton2015metagol} uses Meta-Interpretive Learning over dyadic Datalog metarules (such as \emph{Chain}, $P(A,B) \leftarrow Q(A,C), R(C,B)$) and supports genuine hierarchical predicate invention of intermediate predicates (e.g., inventing \texttt{target\_1/1} reused across clauses), but assumes noise-free examples. Popper~\cite{cropper2021popper} learns programs by learning from failures via answer-set programming (ASP) constraints; its recent MaxSynth extension~\cite{hocquette2024maxsynth} (Popper~5.0 \texttt{--noisy}) optimizes an MDL cost combining hypothesis size and misclassified examples, enabling robust learning under label noise and probabilistic targets.
+
+Neurosymbolic ILP systems such as $\partial$ILP~\cite{evans2018dilp} and Neural Logic Machines~\cite{dong2019nlm} relax logical deduction into differentiable tensor operations, while Domingos~\cite{domingos2025tensor} discusses formal links between tensor operations and relational logic. On permutation-invariant sets and schemas, Deep Sets~\cite{zaheer2017deepsets}, Set Transformers~\cite{lee2019settransformer}, Slot Attention~\cite{locatello2020slot}, and sparse attention projections ($\alpha$-Entmax / Sparsemax)~\cite{martins2016sparsemax,peters2019entmax} provide building blocks for set-based queries. For relational databases specifically, RAT-SQL~\cite{wang2020ratsql} introduced relation-aware schema-biased self-attention linking database columns and foreign keys; Graphormer~\cite{ying2021graphormer} injected structural edge biases into Transformers; and Relational Deep Learning (RDL)~\cite{fey2024rdl} alongside RelBench~\cite{robinson2024relbench} framed multi-table databases as heterogeneous temporal graphs processed by message-passing GNNs such as R-GCN~\cite{schlichtkrull2018rgcn} in PyTorch Geometric~\cite{fey2019pyg}. \RelSQ{} adapts relation-aware schema-masked attention specifically to supervised descriptive subgroup discovery with executable hard Prolog rule extraction, and benchmarks directly against both symbolic and R-GCN baselines.
+
+\subsection{Baseline Provenance and Implementation Parity}
+\label{sec:provenance}
+
+A common flaw in empirical comparisons is pitting a tuned new method against simplified, home-grown baselines. Table~\ref{tab:provenance} explicitly documents the provenance of every baseline evaluated in this paper. Five core baselines---Popper~5.0, Metagol, RuleList (SSD++), \texttt{pysubgroup}~2.0 (DSSD and EMM), and PyTorch Geometric R-GCN---run their \textbf{official upstream implementations}. For Python-RDM Wordification (whose upstream repository targets legacy Orange~2.7) and classical propositionalizers (RSD, RELAGGS, and Vens/Blockeel-style conditional aggregates), we provide faithful, count-preserving (TF) implementations tested in our repository and paired directly with official \texttt{pysubgroup}~2.0 DSSD and official RuleList SSD++.
+
+\begin{table}[t]
+\centering
+\caption{Exact provenance of all methods benchmarked in this study. Official upstream packages are used wherever maintained Python/Prolog implementations exist; minor compatibility fixes are documented transparently.}
+\label{tab:provenance}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{} >{\raggedright\arraybackslash}p{2.2cm} >{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}p{2.1cm} >{\raggedright\arraybackslash}p{4.6cm} @{}}
+\toprule
+\textbf{Method} & \textbf{Implementation} & \textbf{Output Type} & \textbf{Notes / Scope}\\
+\midrule
+Popper 5.0 (\texttt{--noisy}) & \textbf{Official upstream} (\texttt{Popper} + \texttt{clingo} 5.8.3 + \texttt{janus-swi}) & Hard Prolog program & MaxSynth MDL objective~\cite{hocquette2024maxsynth}; existential multi-table rules; handles noise.\\
+Metagol & \textbf{Official upstream} (\texttt{metagol.pl} + SWI-Prolog 10.0) & Hard Prolog + pred.\ inv. & Exact meta-interpretive dyadic Datalog; noise-free only; 12--15s timeout.\\
+SSD++ (\texttt{RuleList}) & \textbf{Official upstream} (\texttt{HMProenca/RuleList}) & Hard MDL rule list & Patched 3 Pandas~3/NumPy~2 API calls (\texttt{.iteritems}, \texttt{unique}, \texttt{NINF}); paired with Stage-1 prop.\\
+DSSD \& EMM & \textbf{Official upstream} (\texttt{pysubgroup} 2.0.0) & Hard beam rules (top-1 \& set union) & Official \texttt{ps.DSSD(selection='cover')} and \texttt{CorrelationDifferenceQF}; paired with Stage-1 prop.\\
+PyG R-GCN & \textbf{Official upstream} (\texttt{torch\_geometric} 2.8.1) & Black-box classifier (Ref.) & Official \texttt{RGCNConv} over exact 4 schema edge types; $O(|E|)$ sparse message passing.\\
+Wordification (TF / Cross-$n$) & Faithful in-repo (matches \texttt{python-rdm} TF semantics) & Stage-1 tabular features & Upstream \texttt{python-rdm} targets Orange~2.7; our implementation preserves full term frequencies (TF) + count thresholds.\\
+RSD / RELAGGS / Cond-Agg & Faithful in-repo & Stage-1 tabular features & Depth-matched RSD ($d{\le}3$); unconditional RELAGGS; Vens/Blockeel~\cite{vanassche2006forf} conditional \texttt{COUNT}/\texttt{AVG} fed to official DSSD.\\
+PropStar & Faithful in-repo (PyTorch) & Black-box classifier (Ref.) & Bag-of-atomic-witems mean-pooled embedding classifier~\cite{lavrac2020propositionalization}.\\
+\RelSQ{} / \RelSQ{}-Hybrid & Proposed (PyTorch + Prolog extractor) & Hard Prolog rules (+ Soft BB Ref.) & Scored strictly on extracted hard Prolog rules; unextracted soft scores reported separately as black-box reference.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ============================================================================
+\section{Formal Expressivity Analysis}
+\label{sec:theory}
+
+We formalize the representational boundary between pre-join propositionalization and schema-masked relational attention, correcting a subtle misconception regarding layer depth and clarifying the exact relationship between WRAcc optimization and classification.
+
+\begin{definition}[Entity-Indexed Relational Neighborhood]
+Let $\mathcal{D}$ be a relational database with target table $T_0$ and linked tables $\{T_1, \dots, T_R\}$. For each target entity $x \in T_0$, let $\mathcal{E}(x)$ be the set of tuples reachable from $x$ within foreign-key radius $H$. Each tuple $e \in \mathcal{E}(x)$ emits a set of atomic attribute-value tokens $W(e) \subseteq \mathcal{V}$. The \emph{entity-indexed relational graph} of $x$ is $G(x) = (V_x, E_x)$ where vertices $V_x = \{(w_i, e_i) : e_i \in \mathcal{E}(x), w_i \in W(e_i)\}$ carry their originating tuple identifier $e_i$ and vocabulary token $w_i$, and typed edges $r(i,j) \in \{\textsc{Self}, \textsc{SameEntity}, \textsc{FkP2C}, \textsc{FkC2P}\}$ connect token pairs $(i,j)$ iff $i=j$, $e_i=e_j$, $e_i$ is a foreign-key parent of $e_j$, or $e_i$ is a foreign-key child of $e_j$, respectively. By contrast, \emph{pre-join atomic Wordification} discards $e_i$ and maps $x$ to the multiset $\Phi_{\mathrm{Word}}(x) = \biguplus_{e \in \mathcal{E}(x)} W(e)$.
+\end{definition}
+
+\begin{proposition}[Pre-Join Co-Reference Collapse]
+\label{prop:collapse}
+There exist relational databases containing pairs of entities $(x^+, x^-)$ with identical atomic multisets $\Phi_{\mathrm{Word}}(x^+) = \Phi_{\mathrm{Word}}(x^-)$ (and, at order $k$, identical $k$-way compound cross-table multisets $\Phi_{\mathrm{Cross},k}(x^+) = \Phi_{\mathrm{Cross},k}(x^-)$ for any fixed $k < d$) such that $x^+$ satisfies a $(k{+}1)$-table existential conjunctive query $Q$ while $x^-$ does not. Consequently, any deterministic or probabilistic subgroup selector $S$ operating solely on $\Phi_{\mathrm{Word}}(x)$ (or $\Phi_{\mathrm{Cross},k}(x)$) satisfies $S(x^+) = S(x^-)$, yielding $\WRAcc(S) = 0$ on balanced datasets drawn from such equivalence pairs.
+\end{proposition}
+\begin{proof}
+For $k=1$, Table~\ref{tab:sam-alex} provides an explicit witness: $x^+=\text{Sam}$ and $x^-=\text{Alex}$ have identical token counts for every $w \in \mathcal{V}$, while only $x^+$ satisfies $\exists r,w\,(\mathrm{rel}(x,r) \land \mathrm{mother}(r) \land \mathrm{doctor}(r) \land \mathrm{work}(r,w) \land \mathrm{oncology}(w))$. For general $k=2$ versus $d=3$ linked tables (attributes $A, B, C$ on a 3-hop chain $e_1 \to e_2 \to e_3$), construct $x^+$ with one chain carrying $(A,B,C)$, one chain carrying $(A, \bar{B}, \bar{C})$, one carrying $(\bar{A}, B, \bar{C})$, and one carrying $(\bar{A}, \bar{B}, C)$ (plus background tuples). Construct $x^-$ with chains carrying $(A, B, \bar{C})$, $(A, \bar{B}, C)$, $(\bar{A}, B, C)$, and $(\bar{A}, \bar{B}, \bar{C})$. By inclusion-exclusion, $x^+$ and $x^-$ have identical unigram counts ($2$ each of $A, B, C$ plus matched background) and identical pairwise cross-table counts ($1$ each of $(A,B)$, $(B,C)$, and $(A,C)$), yet only $x^+$ satisfies $\exists e_1,e_2,e_3\,(A(e_1) \land B(e_2) \land C(e_3))$. Any measurable function of $\Phi_{\mathrm{Cross},2}$ assigns identical outputs to $x^+$ and $x^-$, forcing $p(Y{=}1 \mid S) = p(Y{=}1)$ and $\WRAcc(S)=0$. \qed
+\end{proof}
+
+Our Experiment~1 (Section~\ref{sec:exp-coref3}) instantiates this exact inclusion-exclusion construction empirically to eliminate all $n=2$ shortcuts.
+
+\begin{proposition}[Linear-$L$ Hop Reach of 1-Hop Schema-Masked Attention]
+\label{prop:hop-reach}
+Let $\mathcal{M}_L$ be an $L$-layer Transformer encoder over $G(x)$ in which self-attention at every layer $\ell \in \{1,\dots,L\}$ is strictly masked to the 1-hop schema neighborhood $\mathcal{N}(i) = \{j : r(i,j) \in \{\textsc{Self}, \textsc{SameEntity}, \textsc{FkP2C}, \textsc{FkC2P}\}\}$. Then:
+\begin{enumerate}[label=(\alph*),leftmargin=1.8em]
+  \item \textbf{Upper bound (Linear-$L$ reach):} After $L$ layers, the representation $h_i^{(L)}$ of vertex $i$ depends exclusively on vertices at shortest-path schema distance at most $L$ from $i$ in $G(x)$. In particular, 1-hop masked attention has \emph{linear} hop reach $L$, \emph{not} exponential reach $2^L$.
+  \item \textbf{Lower bound (Tree-query separation):} For any tree-shaped existential conjunctive query $Q$ of schema radius $r \le L$ rooted at some witness token, there exists a parameter setting of $\mathcal{M}_L$ (with finite width $d$ and max/threshold pooling) that separates $\{x : G(x) \models Q\}$ from $\{x : G(x) \not\models Q\}$.
+\end{enumerate}
+\end{proposition}
+\begin{proof}
+\emph{(a)} By induction on $\ell$: at $\ell=0$, $h_i^{(0)}$ depends only on vertex $i$ (distance $0$). Because the attention weights satisfy $A_{ij}^{(\ell)} = 0$ whenever $j \notin \mathcal{N}(i)$, $h_i^{(\ell)}$ is a function solely of $\{h_j^{(\ell-1)} : j \in \mathcal{N}(i)\}$. By the induction hypothesis, each $h_j^{(\ell-1)}$ depends only on vertices within distance $\ell{-}1$ of $j$, so $h_i^{(\ell)}$ depends only on vertices within distance $\ell$ of $i$. Unlike Metagol's \emph{Chain} metarule $P(A,B) \leftarrow Q(A,C) \land R(C,B)$---which updates an entire binary relation matrix $M_P = M_Q M_R$ and can double path length via repeated squaring ($A^{2^L}$)---node-level 1-hop message passing updates unary vertex states $h_i^{(\ell)}$ rather than dense pairwise edge states, restricting reach to $L$ hops.
+
+\emph{(b)} Root the query tree $Q$ at a vertex $v^*$ of maximum depth $r \le L$. Each leaf predicate $P_u$ in $Q$ is indicator-encoded in $h_u^{(0)}$ via token embeddings. At layer $\ell = 1, \dots, r$, each internal query node $u$ at height $\ell$ uses edge-type biases $b(r(u,c))$ and value projections to aggregate indicator channels from its required child predicates $c \in \mathcal{N}(u)$, and the feed-forward ReLU MLP applies a threshold gate $\mathbf{1}[\sum_{c} z_c \ge k_u - \tfrac{1}{2}]$ verifying that all $k_u$ children of $u$ are satisfied simultaneously. At layer $r \le L$, the root vertex $v^*$ activates its witness coordinate iff the entire tree $Q$ holds at $v^*$. Finally, a subgroup query slot attending to the witness coordinate outputs $1$ iff at least one such witness $v^* \in V_x$ exists. \qed
+\end{proof}
+
+Proposition~\ref{prop:hop-reach} yields two immediate theoretical clarifications. First, claiming $2^L$ reach for a 1-hop masked Transformer is mathematically false: its receptive field matches an $L$-layer message-passing GNN such as R-GCN~\cite{schlichtkrull2018rgcn}, with the key architectural difference being normalized pairwise attention ($O(|V_x|^2)$ dense buffers) versus unnormalized sum/mean edge aggregation ($O(|E_x|)$ sparse buffers). Second, because a single vertex state aggregates across neighbors before passing information upward, dense averaging attention can suffer from \emph{optimization saddles} on parity-like multi-way conjunctions (as we observe empirically in Experiment~1), even when the architecture is expressive enough in principle.
+
+\begin{proposition}[WRAcc Threshold Calibration and the Classifier Ceiling]
+\label{prop:wracc-calibration}
+Let $\bar{y} = P(Y{=}1) \in (0,1)$, and consider the prior-balanced weighted binary cross-entropy loss over a soft score $s(x) \in (0,1)$:
+\begin{equation}
+  \mathcal{L}_{\mathrm{bal}}(s) \;=\; -\mathbb{E}\!\left[ Y \log s(x) \;+\; \frac{\bar{y}}{1-\bar{y}}\,(1-Y)\log\bigl(1-s(x)\bigr) \right].
+  \label{eq:bal-bce}
+\end{equation}
+The population minimizer $s^*(x)$ satisfies $s^*(x) > \tfrac{1}{2} \iff P(Y{=}1 \mid x) > \bar{y}$. Hence thresholding $s^*(x)$ at $\tfrac{1}{2}$ recovers the exact global maximizer of $\WRAcc(S)$ over all measurable subsets $S \subseteq \mathcal{X}$.
+\end{proposition}
+\begin{proof}
+Setting the pointwise derivative of the conditional risk with respect to $s(x)$ to zero gives
+\begin{align*}
+  -\frac{P(Y{=}1 \mid x)}{s^*(x)} + \frac{\bar{y}}{1-\bar{y}}\frac{1-P(Y{=}1 \mid x)}{1-s^*(x)} &= 0 \\
+  \Longrightarrow\quad
+  \frac{s^*(x)}{1-s^*(x)} &= \frac{1-\bar{y}}{\bar{y}}\cdot\frac{P(Y{=}1 \mid x)}{1-P(Y{=}1 \mid x)}.
+\end{align*}
+Thus $s^*(x) > \tfrac{1}{2}$ iff $\frac{P(Y{=}1 \mid x)}{1-P(Y{=}1 \mid x)} > \frac{\bar{y}}{1-\bar{y}}$, which holds iff $P(Y{=}1 \mid x) > \bar{y}$. Since $\WRAcc(S) = \mathbb{E}[\mathbf{1}[x \in S]\,(P(Y{=}1 \mid x) - \bar{y})]$, including precisely those $x$ with positive excess probability $P(Y{=}1 \mid x) - \bar{y} > 0$ globally maximizes $\WRAcc$. \qed
+\end{proof}
+
+Proposition~\ref{prop:wracc-calibration} explains \emph{both} why Equation~\eqref{eq:bal-bce} provides a clean, low-variance gradient signal aligned with WRAcc \emph{and} why scoring a neural network's soft predictions $s(x) > \tfrac{1}{2}$ is \textbf{not} subgroup discovery: it is cost-sensitive black-box classification. Whenever a dataset's optimal partition requires a disjunction of many rules (e.g., the 8 winning lines in Tic-Tac-Toe or multiple odor/gill patterns in Mushroom), a soft neural network can approach the theoretical ceiling $\bar{y}(1-\bar{y})$ while any single extracted conjunctive rule must score strictly lower. Therefore, all subgroup discovery comparisons in this paper score \RelSQ{} strictly on its \emph{hard extracted Prolog rules}.
+
+% ============================================================================
+\section{Method: \RelSQ{} and Executable Prolog Rule Extraction}
+\label{sec:method}
+
+We now describe the \RelSQ{} architecture, its hybrid existential/aggregate extension, its deterministic Prolog rule extractors, and its optional scientific language-bias and MDL-stopping modules.
+
+\subsection{Entity-Indexed Tokenization and Schema-Masked Attention}
+Given a target entity $x$ and its multi-table neighborhood $G(x)=(V_x, E_x)$ of $m = |V_x|$ atomic witems $(w_i, e_i)$:
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Permutation-Invariant Input:} Each atomic witem $w_i \in \mathcal{V}$ maps to a learned embedding $h_i^{(0)} = E_{\mathrm{tok}}(w_i) + E_{\mathrm{tbl}}(\mathrm{table}(w_i)) \in \mathbb{R}^d$, omitting sequence positional encodings so row ordering never leaks into predictions.
+  \item \textbf{Hard Schema Masking and Edge Biases:} Let $R \in \{0,1,2,3,4\}^{m \times m}$ encode the pairwise relation between tokens $i$ and $j$: $0$ (\textsc{NoEdge}), $1$ (\textsc{Self}), $2$ (\textsc{SameEntity}), $3$ (\textsc{FkP2C}), and $4$ (\textsc{FkC2P}). In each encoder layer $\ell \in \{1,\dots,L\}$ and attention head $h$, logits are computed as
+  \begin{equation}
+    e_{ij}^{(\ell,h)} \;=\;
+    \begin{cases}
+      \dfrac{(h_i^{(\ell-1)} W_Q^{(\ell,h)})(h_j^{(\ell-1)} W_K^{(\ell,h)})^\top}{\sqrt{d_h}} + b_h(R_{ij}), & \text{if } R_{ij} \in \{1,2,3,4\},\\[8pt]
+      -\infty, & \text{if } R_{ij} = 0,
+    \end{cases}
+    \label{eq:masked-attn}
+  \end{equation}
+  followed by softmax normalization across $j$, residual LayerNorm, and a two-layer GELU feed-forward network. Setting $e_{ij} = -\infty$ for $R_{ij}=0$ prevents unrelated child tuples from mixing directly at a single layer while allowing information to traverse $L$ foreign-key hops cleanly across $L$ layers.
+\end{enumerate}
+
+\subsection{Subgroup Query Slots and Hybrid Conditional-Aggregate Pooling}
+After $L$ schema-masked encoder layers yield contextualized token representations $H^{(L)} = [h_1^{(L)}, \dots, h_m^{(L)}] \in \mathbb{R}^{m \times d}$, we introduce $K$ learnable subgroup query vectors $Q_{\mathrm{sub}} \in \mathbb{R}^{K \times d}$:
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{\RelSQ{}-Existential (\RelSQ{}-Ex):} Each slot $k$ computes normalized cross-attention weights $\alpha_k = \mathrm{Norm}(q_k (H^{(L)} W_K^{\mathrm{sub}})^\top / \sqrt{d}) \in \Delta^{m-1}$, where $\mathrm{Norm}$ is either $1.5$-Entmax~\cite{peters2019entmax} or standard Softmax (ablation-tested in Section~\ref{sec:exp-coref3}), and pools a single context vector $z_k^{\mathrm{ex}} = \sum_{i=1}^m \alpha_{k,i} (h_i^{(L)} W_V^{\mathrm{sub}})$. Soft subgroup membership is $s_k(x) = \sigma(w_k^\top z_k^{\mathrm{ex}} + c_k)$. Because $\alpha_k$ concentrates mass on the strongest matching witness token(s), this pooling approximates an existential quantifier $\exists e \in \mathcal{E}(x)$.
+  \item \textbf{\RelSQ{}-Hybrid (\RelSQ{}-Hyb):} Because normalized attention weights sum to $1$, pure attention pooling discards child-row cardinality (a single matching order looks identical to five identical matching orders). To represent conditional \texttt{COUNT} and conditional \texttt{AVG} statistics over child rows, \RelSQ{}-Hybrid augments each slot with a learnable token gate $g_k(h_i^{(L)}) = \sigma(u_k^\top h_i^{(L)} + \beta_k) \in (0,1)$ and computes:
+  \begin{align}
+    c_k^{\mathrm{cnt}}(x) &= \log\!\left(1 + \sum_{i=1}^m g_k(h_i^{(L)})\right), &
+    z_k^{\mathrm{sum}}(x) &= \sum_{i=1}^m g_k(h_i^{(L)}) \cdot (h_i^{(L)} W_V^{\mathrm{agg}}),
+  \end{align}
+  plus a gated numeric average channel when numeric child columns are present. The slot prediction head combines $[z_k^{\mathrm{ex}},\, c_k^{\mathrm{cnt}},\, z_k^{\mathrm{sum}} / (1 + \sum_i g_k)]$ via a linear layer. Crucially, unlike our initial prototype where aggregate slots remained opaque, we now pair \RelSQ{}-Hybrid with an executable conditional-aggregate Prolog extractor (Section~\ref{sec:extraction}).
+\end{itemize}
+
+\subsection{Training Objective}
+For binary subgroup discovery with $K=1$ (single-rule discovery) or $K>1$ (diverse set discovery), we minimize:
+\begin{equation}
+\begin{aligned}
+  \mathcal{L} \;=\; &\frac{1}{K}\sum_{k=1}^K \Bigl(\mathcal{L}_{\mathrm{bal}}(s_k) + \lambda_{\mathrm{wracc}}\bigl(-\widehat{\WRAcc}(s_k)\bigr) + \lambda_{\mathrm{cost}} \sum_{i=1}^m c(w_i)\,\alpha_{k,i}\Bigr) \\
+  &+ \lambda_{\mathrm{div}} \mathcal{L}_{\mathrm{div}}(s_{1:K}),
+\end{aligned}
+  \label{eq:total-loss}
+\end{equation}
+where $\mathcal{L}_{\mathrm{bal}}$ is the prior-balanced cross-entropy of Eq.~\eqref{eq:bal-bce}, $\widehat{\WRAcc}(s_k) = \frac{1}{B}\sum_{b=1}^B s_k(x_b)(y_b - \bar{y})$ is the differentiable mini-batch WRAcc term, $c(w_i) \ge 0$ is an optional per-witem actionability cost (default $c(w_i)=1$, $\lambda_{\mathrm{cost}}=0$ unless testing soft language bias), and $\mathcal{L}_{\mathrm{div}}$ penalizes pairwise cosine overlap between slots $s_k$ and $s_{k'}$ when $K>1$ (mirroring DSSD's diversity objective~\cite{vanleeuwen2012dssd}). For correlation EMM on numeric targets $(T_1, T_2)$, we replace the binary target term with the differentiable weighted Pearson correlation contrast between soft members $s_k(x)$ and soft non-members $1-s_k(x)$, regularized to maintain minimum coverage $\ge 0.10$. For optional deconfounding against known nuisance covariates $Z$, we replace $y_b - \bar{y}$ with the residual $y_b - \hat{m}_0(Z_b)$ from a nuisance-only baseline model and add a squared-correlation penalty between $s_k(x)$ and $Z$.
+
+\subsection{Deterministic Extraction of Executable Prolog Rules}
+\label{sec:extraction}
+
+To guarantee that \RelSQ{} produces auditable, standalone symbolic rules---and never hides behind soft network predictions---every trained slot $k$ undergoes deterministic post-hoc extraction using \textbf{only the training split} $\mathcal{D}_{\mathrm{train}}$, yielding an executable Prolog clause that is subsequently evaluated verbatim on $\mathcal{D}_{\mathrm{test}}$:
+
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Table-Aligned Prim Witness-Tree Extractor (Existential Rules):} For each high-membership training positive ($s_k(x) > \tau$ and $y=1$), we compute attention rollout~\cite{abnar2020rollout} from slot query $q_k$ back through the $L$ schema-masked self-attention layers to identify the top-scoring witness token $v^*(x) \in V_x$ and its connected schema neighborhood (growing a maximum-attention Prim spanning tree over edges in $R_{ij} \in \{2,3,4\}$). Aggregating across top-activating training positives aligned by canonical table roles yields a candidate set of connected multi-table conjunctions (depth $1 \dots L$). We evaluate candidate subsets of up to 4 literals strictly on $\mathcal{D}_{\mathrm{train}}$, selecting the conjunction maximizing training $\WRAcc$ (breaking ties toward shorter rules and higher fidelity to $s_k$). Each selected conjunction renders directly into an executable Prolog clause with explicit shared entity variables (e.g., Listing~\ref{lst:sam-prolog}).
+  \item \textbf{Executable Conditional-Aggregate Extractor (\RelSQ{}-Hybrid):} When aggregate pooling is enabled, we use the trained slot's top-$M_{\mathrm{cand}}$ highest-rollout atomic witems on $\mathcal{D}_{\mathrm{train}}$ to restrict the candidate filter space (avoiding exhaustive enumeration over the full database schema). Over those attention-selected row conditions $\phi(e)$ (1- or 2-literal conjunctions on a linked child table $T$), we evaluate two executable aggregate templates on $\mathcal{D}_{\mathrm{train}}$:
+  \begin{itemize}[leftmargin=1.2em]
+    \item \emph{Conditional \texttt{COUNT}:}
+\begin{lstlisting}
+subgroup_k(X) :- aggregate_all(count, (has_T(X, E), phi(E)), C), C >= theta.
+\end{lstlisting}
+    scanning exact empirical count thresholds $\theta$.
+    \item \emph{Conditional \texttt{AVG}:}
+\begin{lstlisting}
+subgroup_k(X) :- findall(V, (has_T(X, E), phi(E), T_num(E, V)), L),
+    avg_list(L, Avg), Avg op theta.
+\end{lstlisting}
+    with $\texttt{op} \in \{\ge, \le\}$, scanning quantile thresholds over numeric columns of $T$.
+  \end{itemize}
+  The extractor compares the best existential witness tree, the best conditional \texttt{COUNT} clause, and the best conditional \texttt{AVG} clause strictly on $\mathcal{D}_{\mathrm{train}}$ (preferring the higher training $\WRAcc$ with a small parsimony preference for simpler existential clauses when tied). The winning clause is frozen and executed verbatim on $\mathcal{D}_{\mathrm{test}}$, reporting its \textbf{hard test WRAcc}, \textbf{hard test coverage}, and \textbf{soft-to-hard fidelity} (fraction of test entities where the hard Prolog rule matches $s_k(x) > 0.5$).
+  \item \textbf{Training-Split MDL Stopping (for $K > 1$):} When discovering a multi-rule set up to budget $K_{\max}$, we fit slots sequentially with covering/diversity penalties and evaluate the incremental prequential MDL coding gain~\cite{proenca2022robust} strictly on the \textbf{training split} (never on test data), halting as soon as adding rule $k$ yields non-positive net MDL gain on $\mathcal{D}_{\mathrm{train}}$.
+\end{enumerate}
+
+% ============================================================================
+\section{Rigorous Experimental Evaluation}
+\label{sec:experiments}
+
+We design six targeted experiments to test every claim and expose every failure mode transparently. All experiments follow strict statistical and methodological discipline:
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Sample SD and Paired Significance:} Every mean $\pm$ SD uses the unbiased \textbf{sample standard deviation} (\texttt{ddof=1}). Controlled synthetic benchmarks use \textbf{10 independent random seeds} (5 seeds on the large-$N$ up to $10{,}000$ crossover); real and RelBench datasets use \textbf{5-fold stratified cross-validation}. Where relevant, we report two-sided paired $t$-test and Wilcoxon signed-rank $p$-values.
+  \item \textbf{Strict Hard-Rule vs.\ Black-Box Separation:} \RelSQ{}'s headline scores are always its \emph{hard extracted Prolog rules} executed out-of-sample. Black-box models (PyTorch Geometric R-GCN, PropStar, and \RelSQ{}'s unextracted soft predictions) are placed in separate columns/markers as reference ceilings.
+  \item \textbf{True OS Peak Memory:} Memory scaling is measured in \textbf{isolated child subprocesses} via POSIX \texttt{resource.getrusage(RUSAGE\_SELF).ru\_maxrss}, capturing full native PyTorch, C++/Clingo, SWI-Prolog, and NumPy tensor allocations rather than Python-only heap tracking.
+  \item \textbf{Hardware and Hyperparameters:} All experiments run locally on an Apple Silicon MacBook (CPU execution for deterministic subprocess memory profiling and fair comparison with CPU-only symbolic/ILP solvers). Unless noted otherwise, \RelSQ{} uses $d{=}64$, $4$ heads, $L{=}2$ (or $L{=}3$ on 3-way co-reference), AdamW ($\text{lr}=3\times 10^{-3}$, weight decay $10^{-2}$), dropout $0.1$, and 40--60 epochs; for noisy/probabilistic SD (Exp~3) we use a compact regularized backbone ($d{=}32$, dropout $0.15$). All hyperparameters are fixed globally across datasets without per-test-fold tuning.
+\end{itemize}
+
+% ----------------------------------------------------------------------------
+\subsection{Experiment 1: Shortcut-Free 3-Way Co-Reference and Entmax Ablation}
+\label{sec:exp-coref3}
+
+\paragraph{Motivation and Zero-Shortcut Design.}
+A critical observation about standard 2-hop synthetic co-reference tasks is that cross-table Wordification with $n=2$ already solves them cleanly at $0.1875$ WRAcc without combinatorial explosion. To test whether \RelSQ{} genuinely learns beyond $n=2$ propositionalization, we construct a 3-table chain (\texttt{people} $\to$ \texttt{relatives} $\to$ \texttt{workplaces} $\to$ \texttt{projects}, $N=1{,}200$, $25\%$ positive rate, theoretical $\WRAcc$ ceiling $0.1875$, plus distractor attributes per table; atomic vocabulary $= 45$, Cross-2 $= 1{,}653$, Cross-3 $= 6{,}094$). Following Proposition~\ref{prop:collapse}, every positive entity contains one true chain $(\text{mother}, \text{oncology}, \text{genomics})$ alongside the three single-predicate chains $(\text{mother},\cdot,\cdot)$, $(\cdot,\text{oncology},\cdot)$, $(\cdot,\cdot,\text{genomics})$ and four background chains, while every negative entity contains the three pairwise chains $(\text{mother},\text{oncology},\cdot)$, $(\text{mother},\cdot,\text{genomics})$, $(\cdot,\text{oncology},\text{genomics})$ plus five background chains. By construction, positives and negatives have \emph{identical} unigram counts, \emph{identical} pairwise cross-table counts, and identical background patterns.
+
+\begin{table}[t]
+\centering
+\caption{Experiment 1: Shortcut-free 3-way co-reference across 10 seeds (Mean $\pm$ Sample SD, \texttt{ddof=1}; theoretical WRAcc ceiling $= 0.1875$). Symbolic rule methods are separated from black-box reference models. Entmax and Softmax pooling are statistically indistinguishable ($p=0.977$).}
+\label{tab:exp1-coref3}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llccc@{}}
+\toprule
+\textbf{Category} & \textbf{Method} & \textbf{Feat./Vocab} & \textbf{Test WRAcc} & \textbf{Solved ($\ge 0.15$)}\\
+\midrule
+\multirow{8}{*}{\rotatebox[origin=c]{90}{\scriptsize\textbf{Hard Rules}}}
+& Cross2 $\to$ Official DSSD & 1,653 & $-0.0011 \pm 0.0063$ & 0 / 10 \\
+& Cross2 $\to$ Official SSD++ & 1,653 & $+0.0000 \pm 0.0000$ & 0 / 10 \\
+& RSD ($d=3$, depth-matched) & 1,653 & $-0.0001 \pm 0.0064$ & 0 / 10 \\
+& Official Popper 5.0 (15s cap) & Prolog BK & $-0.0071 \pm 0.0078$ & 0 / 10 \\
+& Official Metagol (12s cap) & Prolog BK & $+0.0000 \pm 0.0000$ & 0 / 10 \\
+& \textbf{\RelSQ{}-Entmax (Hard Prolog)} & \textbf{45} & $\mathbf{+0.0743 \pm 0.0975}$ & \textbf{4 / 10} \\
+& \textbf{\RelSQ{}-Softmax (Hard Prolog)} & \textbf{45} & $\mathbf{+0.0752 \pm 0.0967}$ & \textbf{4 / 10} \\
+& Cross3 $\to$ Official DSSD (Ref.) & 6,094 & $+0.1875 \pm 0.0000$ & 10 / 10 \\
+\midrule
+\multirow{3}{*}{\rotatebox[origin=c]{90}{\scriptsize\textbf{Black-Box}}}
+& PropStar (Atomic Bag) & 45 & $-0.0015 \pm 0.0029$ & 0 / 10 \\
+& \RelSQ{}-Entmax (Soft Network) & 45 & $+0.0949 \pm 0.0803$ & 4 / 10 \\
+& \textbf{Official PyG R-GCN} & \textbf{45} & $\mathbf{+0.1873 \pm 0.0005}$ & \textbf{10 / 10} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\paragraph{Findings (Table~\ref{tab:exp1-coref3} and Fig.~\ref{fig:coref3-agg}a).}
+Four clear lessons emerge from Experiment~1:
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Zero-shortcut verification:} Every $n=2$ method (Cross2 $\to$ DSSD, Cross2 $\to$ SSD++, \texttt{RSD}), \texttt{PropStar}, and the 12--15s ILP solvers (\texttt{Popper 5.0} and \texttt{Metagol}, which cannot finish searching 3-hop 6-literal clauses with distractors inside the budget) score $\approx 0.000$.
+  \item \textbf{\RelSQ{} solves 3-way co-reference with exact Prolog rules---but only on 4/10 seeds:} On 4 of 10 seeds, \RelSQ{} converges to the exact 3-hop witness and extracts the verbatim Prolog clause:
+\begin{lstlisting}
+subgroup_1(X) :- has_relatives(X, R1), relatives_role(R1, mother),
+    has_workplaces(R1, W1), workplaces_dept(W1, oncology),
+    has_projects(W1, P1), projects_domain(P1, genomics).
+\end{lstlisting}
+  achieving $\WRAcc = 0.1875$, coverage $0.250$, and soft-to-hard fidelity $1.000$ (paired against Cross2 $\to$ DSSD: $p_{\text{ttest}} = 0.033$, $p_{\text{Wilcoxon}} = 0.037$). On the remaining 6/10 seeds, however, normalized self-attention gets trapped in a 3-way parity saddle where pairwise signals have zero marginal correlation, stalling near $\WRAcc \approx 0$.
+  \item \textbf{Sparse Entmax pooling is NOT superior to Softmax:} Comparing \RelSQ{}-Entmax ($0.0743 \pm 0.0975$) against \RelSQ{}-Softmax ($0.0752 \pm 0.0967$) yields $p_{\text{ttest}} = 0.977$ ($p_{\text{Wilcoxon}} = 0.563$). Both solve $4/10$ seeds identically. We therefore drop any claim that sparse $\alpha$-Entmax pooling is essential for rule recovery: the witness-tree extraction step works equally well from dense Softmax attention.
+  \item \textbf{Sum-aggregating R-GCN escapes the parity saddle on 10/10 seeds:} Official PyG R-GCN achieves $0.1873 \pm 0.0005$ across all 10 seeds with the same 45-token atomic vocabulary, and Cross3 $\to$ DSSD solves all 10 seeds symbolically at the cost of $6{,}094$ features (135$\times$ larger). This pinpoints a concrete optimization weakness of softmax-normalized self-attention relative to sum-aggregating GNNs on pure parity tasks.
+\end{enumerate}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_aggregates_and_3way.pdf}
+  \caption{(a) Experiment 1: Shortcut-free 3-way co-reference (10 seeds, sample SD). $n=2$ baselines score $\approx 0$; \RelSQ{} recovers exact 3-hop Prolog rules on 4/10 seeds (Entmax $\approx$ Softmax, $p=0.977$), whereas Cross3 (6,094d) and sum-aggregating PyG R-GCN solve 10/10 seeds. (b) Experiment 2: Variable-cardinality conditional \texttt{COUNT} ($M \sim U[5,15]$) and conditional \texttt{AVG}. Count-aware Wordification ($n=2$ TF), Cond-Agg, and \RelSQ{}-Hybrid (Hard Prolog) all reach the exact $0.1875$ ceiling, whereas unconditional RELAGGS, existential Popper~5.0, and \RelSQ{}-Ex fail.}
+  \label{fig:coref3-agg}
+\end{figure}
+
+% ----------------------------------------------------------------------------
+\subsection{Experiment 2: Variable-Cardinality Complex Aggregates at Baseline Parity}
+\label{sec:exp-agg}
+
+\paragraph{Design Fixes for Fairness.}
+To ensure aggregate baselines are evaluated at full parity---without handicapping Wordification or conflating \texttt{COUNT} with \texttt{AVG}---we evaluate two 10-seed multi-table tasks ($N=1{,}200$, $25\%$ positives, ceiling $0.1875$):
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Variable-Cardinality Conditional \texttt{COUNT} (\texttt{agg\_count\_var}):} Each account has a random number of orders $M_i \sim \mathrm{Uniform}\{5,\dots,15\}$, breaking any constant proportionality between count and average. Positive accounts have $\ge 3$ orders that are simultaneously \texttt{channel=wire} and \texttt{status=flagged}; negative accounts have $\le 2$ such orders while matching global unconditional wire/flagged counts.
+  \item \textbf{Conditional \texttt{AVG} (\texttt{agg\_avg}):} Accounts have wire and card transactions with matched global average transaction amount (so unconditional RELAGGS gets $\approx 0$); positive accounts have high conditional average amount on wire transactions (offset by low-amount card transactions).
+\end{itemize}
+Crucially, we include \textbf{count-preserving Wordification ($n=2$ TF) $\to$ Official DSSD} (reflecting official \texttt{python-rdm}'s TF representation) and \textbf{Vens/Blockeel Conditional Aggregates $\to$ Official DSSD}, alongside unconditional RELAGGS, Official Popper~5.0, \RelSQ{}-Ex, \RelSQ{}-Hybrid (scored strictly on its extracted hard Prolog rule), and PyG R-GCN.
+
+\begin{table}[t]
+\centering
+\caption{Experiment 2: Variable-cardinality conditional \texttt{COUNT} and conditional \texttt{AVG} across 10 seeds (Test WRAcc, Mean $\pm$ Sample SD, ceiling $0.1875$). With count-preserving Wordification (TF) and Cond-Agg at parity, all three aggregate-capable rule learners tie at the exact ceiling.}
+\label{tab:exp2-agg}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcc@{}}
+\toprule
+\textbf{Category} & \textbf{Method} & \textbf{Var.-Card.\ COUNT} & \textbf{Conditional AVG}\\
+\midrule
+\multirow{6}{*}{\rotatebox[origin=c]{90}{\scriptsize\textbf{Hard Rules}}}
+& Wordification ($n{=}2$, TF) $\to$ DSSD & $\mathbf{0.1875 \pm 0.0000}$ & $\mathbf{0.1875 \pm 0.0000}$ \\
+& RELAGGS (Unconditional) & $0.0051 \pm 0.0066$ & $-0.0016 \pm 0.0102$ \\
+& Cond-Agg (Vens/Blockeel) $\to$ DSSD & $\mathbf{0.1875 \pm 0.0000}$ & $\mathbf{0.1875 \pm 0.0000}$ \\
+& Official Popper 5.0 (\texttt{--noisy}) & $0.0594 \pm 0.0105$ & $0.0777 \pm 0.0100$ \\
+& \RelSQ{}-Ex (Hard Prolog) & $0.0634 \pm 0.0075$ & $0.0695 \pm 0.0084$ \\
+& \textbf{\RelSQ{}-Hybrid (Hard Prolog)} & $\mathbf{0.1875 \pm 0.0000}$ & $\mathbf{0.1875 \pm 0.0000}$ \\
+\midrule
+\multirow{3}{*}{\rotatebox[origin=c]{90}{\scriptsize\textbf{Black-Box}}}
+& \RelSQ{}-Ex (Soft Network) & $0.0625 \pm 0.0102$ & $0.0735 \pm 0.0095$ \\
+& \RelSQ{}-Hybrid (Soft Network) & $0.1875 \pm 0.0000$ & $0.1875 \pm 0.0000$ \\
+& Official PyG R-GCN & $0.1804 \pm 0.0049$ & $0.1870 \pm 0.0006$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\paragraph{Findings (Table~\ref{tab:exp2-agg} and Fig.~\ref{fig:coref3-agg}b).}
+Three important observations emerge:
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Baseline parity removes artificial gaps:} Once Wordification preserves term frequencies (TF) as in \texttt{python-rdm}, \texttt{W2-TF -> DSSD} solves both tasks at $0.1875 \pm 0.0000$, tying Cond-Agg $\to$ DSSD and \RelSQ{}-Hybrid (Hard Prolog). Earlier impressions that Wordification fails on conditional counts were an artifact of binarizing counts away.
+  \item \textbf{Clean existential vs.\ hybrid separation:} Purely existential methods---\texttt{Popper 5.0} ($0.059$, $0.078$) and \RelSQ{}-Ex ($0.063$, $0.070$, both soft and hard)---cannot express cardinality thresholds, and unconditional \texttt{RELAGGS} collapses to $0.005$ and $-0.002$ because global account statistics are balanced.
+  \item \textbf{Executable conditional-aggregate Prolog extraction achieves 1.000 fidelity:} On \texttt{agg\_count\_var}, \RelSQ{}-Hybrid emits the exact ground-truth clause on 10/10 seeds:
+\begin{lstlisting}
+subgroup_1(X) :- aggregate_all(count, (has_orders(X, O1),
+    orders_channel(O1, wire), orders_status(O1, flagged)), C), C >= 3.
+\end{lstlisting}
+  On \texttt{agg\_avg}, we note transparently that because balancing the global account average paired $\ge 3$ high-band wire transactions with $\ge 3$ low-band card transactions, our extractor's parsimony preference emits exact-WRAcc conditional-count clauses (\texttt{C >= 3} on \texttt{wire \& high} or \texttt{card \& low}, achieving $0.1875$ and $1.000$ fidelity). On real continuous datasets in Experiment~4 (\texttt{Mutagenesis-42}, \texttt{Carcinogenesis}, \texttt{RelBench F1 Drivers}, and \texttt{RelBench F1 DNF}), the exact same extractor genuinely selects continuous \texttt{findall(..., avg\_list(L, Avg), ...)} clauses.
+\end{enumerate}
+
+% ----------------------------------------------------------------------------
+\subsection{Experiment 3: Label Noise and Probabilistic Subgroup Discovery Crossover}
+\label{sec:exp-noise}
+
+\paragraph{Setup.}
+True subgroup discovery rarely involves deterministic concept learning; real cohorts exhibit probabilistic risk lift rather than 100\% purity. Using a 3-table $d=2$ co-reference schema ($N=1{,}500$, 10 seeds), we first sweep symmetric label flip noise $\eta \in \{0\%, 5\%, 15\%, 25\%\}$ plus a genuine \textbf{probabilistic risk cohort} ($P(Y{=}1 \mid x \in S^*) = 0.45$ vs.\ $P(Y{=}1 \mid x \notin S^*) = 0.10$, theoretical WRAcc ceiling $0.25 \times (0.45 - 0.1875) = 0.0656$). Second, to diagnose why neural subgroup learners struggle on moderate-$N$ probabilistic cohorts, we run a 5-seed \textbf{sample-complexity sweep} on the exact same $45\%$ vs.\ $10\%$ probabilistic task across $N \in \{500, 1{,}500, 5{,}000, 10{,}000\}$.
+
+\begin{table}[t]
+\centering
+\caption{Experiment 3a (Top): Label noise sweep and probabilistic cohort ($45\%$ vs.\ $10\%$) at $N=1{,}500$ (10 seeds, Mean $\pm$ Sample SD). Experiment 3b (Bottom): Probabilistic cohort ($45\%$ vs.\ $10\%$, ceiling $0.0656$) sample-complexity crossover across $N \in \{500, 1{,}500, 5{,}000, 10{,}000\}$ (5 seeds).}
+\label{tab:exp3-noise}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Method (Exp 3a, $N{=}1{,}500$)} & \textbf{0\% Noise} & \textbf{5\% Noise} & \textbf{15\% Noise} & \textbf{25\% Noise} & \textbf{Prob.\ (45 vs 10\%)}\\
+\midrule
+Official Metagol (Hard) & $0.1878 \pm 0.0000$ & $0.0000 \pm 0.0000$ & $0.0000 \pm 0.0000$ & $0.0000 \pm 0.0000$ & $0.0000 \pm 0.0000$ \\
+Official Popper 5.0 (Hard) & $0.1878 \pm 0.0000$ & $0.1687 \pm 0.0069$ & $0.1037 \pm 0.0504$ & $0.0820 \pm 0.0112$ & $0.0563 \pm 0.0080$ \\
+W1 $\to$ Official SSD++ & $0.0000 \pm 0.0000$ & $0.0000 \pm 0.0000$ & $0.0000 \pm 0.0000$ & $0.0000 \pm 0.0000$ & $0.0000 \pm 0.0000$ \\
+Cross2 $\to$ Official DSSD & $\mathbf{0.1878 \pm 0.0000}$ & $\mathbf{0.1687 \pm 0.0069}$ & $\mathbf{0.1286 \pm 0.0076}$ & $\mathbf{0.0929 \pm 0.0117}$ & $\mathbf{0.0646 \pm 0.0084}$ \\
+Cross2 $\to$ Official SSD++ & $0.1878 \pm 0.0000$ & $0.0741 \pm 0.0317$ & $0.0455 \pm 0.0258$ & $0.0323 \pm 0.0316$ & $0.0226 \pm 0.0254$ \\
+\textbf{\RelSQ{} (Hard Prolog)} & $0.1698 \pm 0.0568$ & $\mathbf{0.1687 \pm 0.0069}$ & $0.1156 \pm 0.0421$ & $0.0495 \pm 0.0472$ & $0.0434 \pm 0.0354$ \\
+\midrule
+\RelSQ{} (Soft Network, BB) & $0.1717 \pm 0.0508$ & $0.1682 \pm 0.0071$ & $0.1177 \pm 0.0303$ & $0.0488 \pm 0.0465$ & $0.0404 \pm 0.0231$ \\
+PyG R-GCN (Black-Box) & $0.1875 \pm 0.0008$ & $0.1666 \pm 0.0070$ & $0.1176 \pm 0.0175$ & $0.0602 \pm 0.0121$ & $0.0334 \pm 0.0130$ \\
+\bottomrule
+\end{tabular}}
+
+\vspace{6pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Method (Exp 3b, Prob.\ 45\% vs 10\%)} & \textbf{$N=500$} & \textbf{$N=1{,}500$} & \textbf{$N=5{,}000$} & \textbf{$N=10{,}000$}\\
+\midrule
+Official Popper 5.0 (\texttt{--noisy}, Hard) & $0.0234 \pm 0.0043$ & $\mathbf{0.0676 \pm 0.0104}$ & $0.0201 \pm 0.0312$ & $0.0500 \pm 0.0295$ \\
+Cross2 $\to$ Official SSD++ (Hard) & $\mathbf{0.0781 \pm 0.0153}$ & $0.0238 \pm 0.0273$ & $0.0028 \pm 0.0023$ & $0.0018 \pm 0.0011$ \\
+\textbf{\RelSQ{} (Hard Prolog)} & $0.0219 \pm 0.0391$ & $0.0259 \pm 0.0448$ & $\mathbf{0.0634 \pm 0.0062}$ & $\mathbf{0.0676 \pm 0.0043}$ \\
+\midrule
+\RelSQ{} (Soft Network, BB) & $0.0048 \pm 0.0313$ & $0.0312 \pm 0.0327$ & $0.0625 \pm 0.0061$ & $0.0672 \pm 0.0045$ \\
+PyG R-GCN (Black-Box) & $0.0161 \pm 0.0110$ & $0.0316 \pm 0.0145$ & $0.0599 \pm 0.0049$ & $0.0670 \pm 0.0049$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig4_noise_and_prob_crossover.pdf}
+  \caption{(a) Experiment 3a: Label noise sweep and probabilistic cohort ($45\%$ vs.\ $10\%$) at $N=1{,}500$ (10 seeds). Official Metagol collapses at $5\%$ noise; Official Popper~5.0 (\texttt{--noisy}) and Cross2 $\to$ DSSD lead at heavy noise ($25\%$) and moderate $N$. (b) Experiment 3b: Sample-complexity crossover on the probabilistic cohort across $N \in [500, 10{,}000]$ (5 seeds). \RelSQ{} (Hard Prolog) and PyG R-GCN both require $N \ge 5{,}000$ to converge reliably to the $0.0656$ ceiling, where \RelSQ{} achieves $0.0634$ and $0.0676$ with near-zero variance.}
+  \label{fig:noise-prob}
+\end{figure}
+
+\paragraph{Findings (Table~\ref{tab:exp3-noise} and Fig.~\ref{fig:noise-prob}).}
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Official Popper~5.0 handles noise well; Metagol does not:} Metagol drops from $0.1878$ at $0\%$ noise to $0.0000$ at $5\%$ noise (exact noise-free consistency). By contrast, official Popper~5.0 (\texttt{--noisy} MaxSynth MDL) achieves $0.1687$, $0.1037$, $0.0820$, and $0.0563$ across $5\%$--$25\%$ noise and the $45\%$ vs.\ $10\%$ cohort---refuting any simplistic claim that modern ILP cannot handle noisy or probabilistic targets.
+  \item \textbf{Clear sample-complexity crossover for neural relational SD:} At $N=1{,}500$ under $25\%$ noise or $45\%$ vs.\ $10\%$ lift, both \RelSQ{} ($0.0495$, $0.0434$) and PyG R-GCN ($0.0602$, $0.0334$) trail Cross2 $\to$ DSSD ($0.0929$, $0.0646$) and \texttt{Popper 5.0} ($0.0820$, $0.0563$), because gradient-based relational encoders overfit noisy small-$N$ batches. However, Figure~\ref{fig:noise-prob}b reveals a clean crossover: as $N$ grows to $5{,}000$ and $10{,}000$, \RelSQ{}'s \textbf{extracted hard Prolog rule} climbs from $0.0219 \to 0.0259 \to \mathbf{0.0634 \pm 0.0062} \to \mathbf{0.0676 \pm 0.0043}$, hitting the theoretical ceiling on every seed (matching R-GCN while outputting a crisp Prolog clause), whereas Popper~5.0 exhibits timeout variance at large $N$ ($0.0201$--$0.0500$) and Cross2 $\to$ SSD++ fragments into tiny rules ($0.0028$--$0.0018$).
+\end{enumerate}
+
+% ----------------------------------------------------------------------------
+\subsection{Experiment 4: Real Multi-Table, RelBench \texttt{rel-f1}, and Single-Table Parity}
+\label{sec:exp-real}
+
+\paragraph{Datasets Including Large Real Multi-Table RelBench \texttt{rel-f1}.}
+To move beyond small classic ILP datasets ($N \le 329$) and cleanly distinguish puzzles, real multi-table databases, and single-table benchmarks, we evaluate \textbf{11 datasets} under 5-fold stratified CV:
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Synthetic Relational Puzzles (2):} \texttt{Trains} ($N=20$, 2 tables, 4 test examples/fold) and \texttt{Zendo2-10\%} ($N=200$, 2 tables, 10\% noise).
+  \item \textbf{Classic Real Multi-Table Benchmarks (4):} \texttt{Mutagenesis-42} ($N=42$, 4 tables), \texttt{Mutagenesis-188} ($N=188$, 3 tables)~\cite{srinivasan1996mutagenesis}, \texttt{Carcinogenesis} ($N=329$, 3 tables), and \texttt{IMDb Top} ($N=166$, 5 tables).
+  \item \textbf{Large Real Multi-Table Database --- RelBench \texttt{rel-f1} (2):} Exported directly from official \texttt{relbench}~3.1.0~\cite{robinson2024relbench} (9 tables, $74{,}063$ total rows):
+  \begin{enumerate}[leftmargin=1.4em]
+    \item \texttt{rel\_f1\_drivers} ($N=857$ drivers, 4 linked one-to-many tables: \texttt{drivers}, \texttt{entries}, \texttt{entry\_teams}, \texttt{entry\_circuits}; predicting career podium finish, $\bar{y}=0.230$, ceiling $0.177$, atomic vocab $131$ vs.\ Cross-2 $= 4{,}049$).
+    \item \texttt{rel\_f1\_dnf} ($N=4{,}000$ race entries, 6 linked tables: \texttt{results}, \texttt{drivers}, \texttt{constructors}, \texttt{races}, \texttt{driver\_standings}, \texttt{ctor\_standings}; predicting strictly pre-race DNF retirement using only pre-race standings and qualifying grid, $\bar{y}=0.349$, ceiling $0.227$, atomic vocab $363$ vs.\ Cross-2 $= 3{,}933$).
+  \end{enumerate}
+  \item \textbf{Single-Table SD Benchmarks (3):} \texttt{Breast Cancer} ($N=569$), \texttt{Tic-Tac-Toe} ($N=958$), and \texttt{Mushroom} ($N=8{,}124$).
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\caption{Experiment 4: 5-fold CV Test WRAcc (Mean $\pm$ Sample SD, \texttt{ddof=1}) across all 11 datasets. \textbf{Hard Symbolic Rules} (left) are strictly separated from \textbf{Black-Box Classifiers} (right). For single-table datasets, multi-table aggregate/ILP columns do not apply (---). Popper~5.0 times out / exceeds grounding budget on 6-table $N=4{,}000$ \texttt{rel\_f1\_dnf}. Bold marks the highest hard-rule score per row.}
+\label{tab:exp4-real}
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}l@{\;}r|ccccccc|ccc@{}}
+\toprule
+& & \multicolumn{7}{c|}{\textbf{Hard Extracted Symbolic Rules (Test WRAcc)}} & \multicolumn{3}{c}{\textbf{Black-Box Ref.\ (Test WRAcc)}}\\
+\cmidrule(lr){3-9}\cmidrule(lr){10-12}
+\textbf{Dataset (Cat.)} & \textbf{$N$} & \textbf{DSSD} & \textbf{SSD++} & \textbf{RELAGGS} & \textbf{Cond-Agg} & \textbf{Popper 5} & \textbf{\RelSQ{}-Ex} & \textbf{\RelSQ{}-Hyb} & \textbf{R-GCN} & \textbf{PropStar} & \textbf{\RelSQ{} Soft}\\
+ & & \tiny(Top1) & \tiny(List) & & \tiny($\to$DSSD) & \tiny(\texttt{--noisy}) & \tiny(Hard) & \tiny(Hard) & \tiny(BB) & \tiny(BB) & \tiny(BB)\\
+\midrule
+Trains \tiny(Puz) & 20 & $.025{\pm}.105$ & $.000{\pm}.000$ & $\mathbf{.125{\pm}.088}$ & $.075{\pm}.112$ & $.075{\pm}.069$ & $.100{\pm}.137$ & $\mathbf{.125{\pm}.153}$ & $.050$ & $.075$ & $.100$ \\
+Zendo2 \tiny(Puz) & 200 & $.104{\pm}.043$ & $.104{\pm}.048$ & $\mathbf{.149{\pm}.020}$ & $.078{\pm}.018$ & $.116{\pm}.047$ & $.078{\pm}.018$ & $.078{\pm}.018$ & $.076$ & $.091$ & $.087$ \\
+\midrule
+Mutag-42 \tiny(Multi) & 42 & $.056{\pm}.053$ & $.000{\pm}.000$ & $.071{\pm}.085$ & $.058{\pm}.068$ & $\mathbf{.085{\pm}.055}$ & $.071{\pm}.067$ & $.078{\pm}.053$ & $.041$ & $.000$ & $.094$ \\
+Mutag-188 \tiny(Multi) & 188 & $.166{\pm}.019$ & $.140{\pm}.038$ & $\mathbf{.168{\pm}.019}$ & $.080{\pm}.024$ & $.147{\pm}.009$ & $.163{\pm}.015$ & $.163{\pm}.015$ & $.149$ & $.083$ & $.182$ \\
+Carcinog.\ \tiny(Multi) & 329 & $.006{\pm}.030$ & $.000{\pm}.000$ & $\mathbf{.033{\pm}.012}$ & $-.011{\pm}.024$ & $.007{\pm}.030$ & $-.006{\pm}.025$ & $.015{\pm}.017$ & $.046$ & $.023$ & $.042$ \\
+IMDb Top \tiny(Multi) & 166 & $.100{\pm}.043$ & $.080{\pm}.034$ & $.100{\pm}.043$ & $.097{\pm}.022$ & $\mathbf{.113{\pm}.027}$ & $.080{\pm}.018$ & $.043{\pm}.062$ & $.108$ & $.076$ & $.099$ \\
+\midrule
+F1 Drivers \tiny(RelB) & 857 & $.124{\pm}.007$ & $.100{\pm}.023$ & $\mathbf{.130{\pm}.011}$ & $.124{\pm}.007$ & $.124{\pm}.006$ & $.101{\pm}.038$ & $.118{\pm}.009$ & $.127$ & $.116$ & $.132$ \\
+F1 DNF \tiny(RelB) & 4000 & $.024{\pm}.005$ & $\mathbf{.041{\pm}.004}$ & $.024{\pm}.005$ & $.026{\pm}.008$ & --- & $.020{\pm}.008$ & $.037{\pm}.012$ & $.054$ & $.040$ & $.052$ \\
+\midrule
+Breast Ca.\ \tiny(1-Tbl) & 569 & $.150{\pm}.005$ & $\mathbf{.191{\pm}.006}$ & --- & --- & --- & $.154{\pm}.011$ & --- & $.195$ & $.201$ & $.209$ \\
+TicTacToe \tiny(1-Tbl) & 958 & $.070{\pm}.019$ & $\mathbf{.196{\pm}.019}$ & --- & --- & --- & $.070{\pm}.019$ & --- & $.212$ & $.215$ & $.224$ \\
+Mushroom \tiny(1-Tbl) & 8124 & $.182{\pm}.006$ & $\mathbf{.249{\pm}.001}$ & --- & --- & --- & $.193{\pm}.005$ & --- & $.249$ & $.249$ & $.250$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig5_real_and_relbench_hard_vs_bb.pdf}
+  \caption{Experiment 4: 5-fold CV Test WRAcc across all 8 multi-table datasets (a) and 3 single-table datasets (b). Solid bars show \textbf{hard extracted symbolic rules}; overlaid diamond/triangle/star markers show \textbf{black-box classifier references}. Panel (b) makes the classifier-ceiling effect unmistakable: single hard rules (\RelSQ{} and DSSD Top1) score far below black-box classifiers on disjunctive tasks like Tic-Tac-Toe, whereas multi-rule Official SSD++ closes the gap symbolically.}
+  \label{fig:real-relbench}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Complete audit of representative Fold-0 hard Prolog rules extracted by \RelSQ{} across all 11 datasets, alongside 5-fold mean test coverage and soft-to-hard fidelity (agreement between the hard Prolog clause and the unextracted soft network).}
+\label{tab:exp4-rules}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcc >{\raggedright\arraybackslash}p{8.7cm} @{}}
+\toprule
+\textbf{Dataset} & \textbf{Cov.} & \textbf{Fid.} & \textbf{Extracted Hard Prolog Rule (\RelSQ{}-Hybrid on Multi-Table; \RelSQ{}-Ex on Single-Table)}\\
+\midrule
+Trains & .450 & .850 & \texttt{subgroup\_1(X) :- aggregate\_all(count, (has\_cars(X,C1), cars\_sides(C1,not\_double), cars\_len(C1,short)), C), C >= 2.} \\
+Zendo2-10\% & .533 & .699 & \texttt{subgroup\_1(X) :- has\_pieces(X,P1), pieces\_color(P1,green), pieces\_orientation(P1,lhs).} \\
+Mutag-42 & .247 & .820 & \texttt{subgroup\_1(X) :- findall(V, (has\_atoms(X,A1), atoms\_charge\_bin(A1,q1), atoms\_atom\_type(A1,V)), L), avg\_list(L,Avg), Avg >= 22.18.} \\
+Mutag-188 & .548 & .894 & \texttt{subgroup\_1(X) :- has\_molecule(X,M1), molecule\_ind1(M1,1).} \\
+Carcinog. & .468 & .526 & \texttt{subgroup\_1(X) :- findall(V, (has\_atom(X,A1), atom\_name(A1,c), atom\_atomtype(A1,V)), L), avg\_list(L,Avg), Avg >= 19.50.} \\
+IMDb Top & .620 & .789 & \texttt{subgroup\_1(X) :- has\_directors\_genres(X,D1), directors\_genres\_genre(D1,Thriller), directors\_genres\_prob(D1,low).} \tiny(\RelSQ{}-Ex) \\
+F1 Drivers & .300 & .903 & \texttt{subgroup\_1(X) :- findall(V, (has\_entries(X,E1), entries\_grid\_zone(E1,p4\_10), entries\_grid\_num(E1,V)), L), avg\_list(L,Avg), Avg <= 9.00.} \\
+F1 DNF & .365 & .673 & \texttt{subgroup\_1(X) :- findall(V, (has\_ctor\_standings(X,C1), ctor\_standings\_ctor\_has\_win(C1,no\_win), ctor\_standings\_ctor\_points(C1,V)), L), avg\_list(L,Avg), Avg <= 7.00.} \\
+Breast Ca. & .246 & .881 & \texttt{subgroup\_1(X) :- has\_patients(X,P1), patients\_worst\_area\_bin(P1,q3).} \\
+Tic-Tac-Toe & .478 & .631 & \texttt{subgroup\_1(X) :- has\_boards(X,B1), boards\_pos\_4(B1,x).} \\
+Mushroom & .409 & .888 & \texttt{subgroup\_1(X) :- has\_mushrooms(X,M1), mushrooms\_bruises(M1,f), mushrooms\_gill\_attachment(M1,f), mushrooms\_gill\_spacing(M1,c).} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Honest Analysis of Experiment 4 (Tables~\ref{tab:exp4-real}--\ref{tab:exp4-rules} and Fig.~\ref{fig:real-relbench}).}
+Scoring hard rules strictly separate from soft black-box ceilings transforms the interpretation completely:
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Single-table benchmarks expose the classifier-ceiling artifact:} On \texttt{Breast Cancer}, \texttt{Tic-Tac-Toe}, and \texttt{Mushroom}, \RelSQ{}'s unextracted soft network ($0.209, 0.224, 0.250$) sits right alongside black-box \texttt{PropStar} ($0.201, 0.215, 0.249$) and \texttt{PyG R-GCN} ($0.195, 0.212, 0.249$) at the classifier ceiling. When scored on its actual extracted 1-rule Prolog clause, \RelSQ{} scores $0.154, 0.070, 0.193$---closely matching single-rule \texttt{DSSD Top1} ($0.150, 0.070, 0.182$) and trailing multi-rule \texttt{Official SSD++} ($0.191, 0.196, 0.249$), which uses 2.2--5.8 ordered rules (e.g., 5 winning board lines in Tic-Tac-Toe, fidelity only $0.631$ for a single rule).
+  \item \textbf{Classic small-$N$ multi-table benchmarks show parity, not dominance:} Across the 4 classic real multi-table datasets ($N=42$ to $329$), no single method dominates. \texttt{Popper 5.0} leads on \texttt{Mutag-42} ($0.085$, with \RelSQ{}-Hyb close at $0.078$) and \texttt{IMDb Top} ($0.113$, where \RelSQ{}-Ex gets $0.080$ and \RelSQ{}-Hyb drops to $0.043$). \texttt{RELAGGS} leads on \texttt{Mutag-188} ($0.168$, tied within noise with \texttt{DSSD} $0.166$ and \RelSQ{} $0.163$, paired $p=0.209$) and \texttt{Carcinogenesis} ($0.033$, where \RelSQ{}-Hyb gets $0.015$ with low soft-to-hard fidelity $0.526$, showing the soft network's $0.042$ signal does not compress into one simple rule). On \texttt{Trains}, \RelSQ{}-Hyb ties \texttt{RELAGGS} at $0.125$ with high variance ($\pm 0.153$, only 4 test trains/fold); on \texttt{Zendo2-10\%}, \texttt{RELAGGS} ($0.149$) significantly outperforms \RelSQ{} ($0.078$, $p=0.003$).
+  \item \textbf{Large real 6-table RelBench \texttt{rel-f1} demonstrates genuine utility of conditional-aggregate extraction:} On \texttt{rel\_f1\_dnf} ($N=4{,}000$, 6 tables), \RelSQ{}-Hybrid extracts a single, domain-meaningful conditional-average Prolog rule---\emph{winless constructors averaging $\le 7.0$ championship points} (coverage $36.5\%$)---achieving $\WRAcc = \mathbf{0.0374 \pm 0.0118}$, significantly outperforming Cross2 $\to$ DSSD Top1 ($0.0241, p=0.029$), \texttt{RELAGGS} ($0.0241, p=0.029$), and Cond-Agg $\to$ DSSD ($0.0260, p=0.034$), and statistically matching 4.8-rule \texttt{Official SSD++} ($0.0405, p=0.493$) with a single concise rule. On \texttt{rel\_f1\_drivers} ($N=857$), \RelSQ{}-Hybrid extracts a clean mid-grid average rule ($\WRAcc = 0.1178 \pm 0.0094$, fidelity $0.903$), statistically tied with \texttt{DSSD Top1} ($0.1236, p=0.176$), \texttt{Cond-Agg} ($0.1236$), and \texttt{Popper 5.0} ($0.1245$), though significantly behind \texttt{RELAGGS} ($0.1301, p=0.003$).
+\end{enumerate}
+
+% ----------------------------------------------------------------------------
+\subsection{Experiment 5: Windsor Housing EMM with DFD Statistical Validation}
+\label{sec:exp-emm}
+
+\paragraph{DFD Null Protocol.}
+We evaluate Exceptional Model Mining on the classic Windsor Housing correlation benchmark ($N=546$ houses, targets \texttt{lotsize} and \texttt{price})~\cite{leman2008emm,duivesteijn2016emm} under 5-fold CV ($\approx 109$ test houses/fold), across all three correlation contrast directions: two-sided ($|r_{\mathrm{in}} - r_{\mathrm{out}}|$), weakened ($r_{\mathrm{out}} - r_{\mathrm{in}}$), and strengthened ($r_{\mathrm{in}} - r_{\mathrm{out}}$), weighted by subgroup size $\sqrt{p(S)(1-p(S))}$. Following Duivesteijn and Knobbe~\cite{duivesteijn2011dfd}, on every test fold we generate a 200-sample \textbf{DFD empirical null distribution} by drawing random subsets matching the discovered subgroup's coverage and recording both the null mean and 95th-percentile threshold ($p_{95}$).
+
+\begin{table}[t]
+\centering
+\caption{Experiment 5: Windsor Housing correlation EMM (5-fold CV, Mean $\pm$ Sample SD) against a 200-sample DFD random-subgroup null baseline~\cite{duivesteijn2011dfd}. No method clears the DFD 95th-percentile threshold or achieves paired significance over the random null ($p \ge 0.086$).}
+\label{tab:exp5-emm}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Method / Null Reference} & \textbf{Two-Sided ($|r_{\mathrm{in}}{-}r_{\mathrm{out}}|$)} & \textbf{Weakened ($r_{\mathrm{out}}{-}r_{\mathrm{in}}$)} & \textbf{Strengthened ($r_{\mathrm{in}}{-}r_{\mathrm{out}}$)}\\
+\midrule
+DFD Random Null Mean & $0.0258 \pm 0.0083$ & $-0.0013 \pm 0.0021$ & $+0.0014 \pm 0.0021$ \\
+DFD 95th Percentile ($p_{95}$) & $0.0581 \pm 0.0205$ & $0.0430 \pm 0.0108$ & $0.0427 \pm 0.0114$ \\
+\midrule
+Wordification ($n{=}1$) & $0.0239 \pm 0.0239$ & $0.0202 \pm 0.0269$ & $0.0064 \pm 0.0121$ \\
+Wordification ($n{=}2$) & $0.0255 \pm 0.0288$ & $0.0173 \pm 0.0298$ & $0.0064 \pm 0.0121$ \\
+\RelSQ{} (Hard Prolog Rule) & $0.0178 \pm 0.0117$ & $0.0337 \pm 0.0350$ & $-0.0212 \pm 0.0308$ \\
+\RelSQ{} (Soft Network, BB) & $0.0323 \pm 0.0293$ & $0.0319 \pm 0.0370$ & $0.0273 \pm 0.0329$ \\
+\midrule
+Paired $p$ (\RelSQ{} Hard vs.\ Null) & $p = 0.086$ & $p = 0.086$ & $p = 0.170$ \\
+Paired $p$ (\RelSQ{} Hard vs.\ W2) & $p = 0.645$ & $p = 0.313$ & $p = 0.080$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\paragraph{Honest Null Result (Table~\ref{tab:exp5-emm} and Fig.~\ref{fig:windsor-mdl}a).}
+Because the two-sided $|r_{\mathrm{in}} - r_{\mathrm{out}}|$ statistic is strictly non-negative, its random-subset null floor on 109-house test folds is already $0.0258$ ($p_{95} = 0.0581$). Both Wordification ($0.0255$) and \RelSQ{} Hard ($0.0178$) sit \emph{at or below} the random floor, and in the signed directions neither \RelSQ{} Hard ($0.0337$ weakened, $-0.0212$ strengthened) nor \RelSQ{} Soft ($0.0319$, $0.0273$) clears the $p_{95}$ threshold ($0.043$) or achieves statistical significance over the DFD null ($p \ge 0.086$, paired $t$-test; $p \ge 0.188$, Wilcoxon). Notice also that on strengthened correlation, soft \RelSQ{} ($+0.0273$) fails to survive hard rule extraction ($-0.0212$). This negative result is an important cautionary finding: small-sample correlation EMM ($N \approx 500$) lacks statistical power for cross-validated rule claims without explicit DFD randomization testing.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig6_windsor_emm_dfd_and_mdl.pdf}
+  \caption{(a) Experiment 5: Windsor Housing correlation EMM compared directly against the 200-sample DFD random-subgroup null mean and 95th-percentile threshold (dashed red lines). No method clears statistical significance on 109-house folds. (b) Experiment 6 (Axis 4): Rule-budget control on a planted $K^*=2$ relational benchmark across budgets $K_{\max} \in \{1..5\}$. Fixed-$K$ \RelSQ{} and Official DSSD grow linearly with $K_{\max}$, Official RuleList SSD++ stabilizes at $4$ rules, and \RelSQ{}+MDL halts conservatively at $\hat{K}=1$ under the fixed epoch budget.}
+  \label{fig:windsor-mdl}
+\end{figure}
+
+% ----------------------------------------------------------------------------
+\subsection{Experiment 6: True OS Peak RSS, Runtime, Fan-Out $O(M^2)$, and Rule Budget}
+\label{sec:exp-scaling}
+
+We profile \textbf{all 10 algorithms} in isolated child subprocesses measuring true OS peak resident set size (\texttt{ru\_maxrss}) and wall-clock runtime across four scaling axes (Figures~\ref{fig:scale-distractors}, \ref{fig:scale-size-fanout}, and \ref{fig:windsor-mdl}b):
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Axis 1 --- Distractor Attributes per Table ($C \in \{2, 4, 8, 16, 24\}$, Fig.~\ref{fig:scale-distractors}):} While \RelSQ{}, R-GCN, and PropStar keep token vocabulary tiny ($22 \to 110$) compared to \texttt{Cross2} ($271 \to 10{,}793$) and \texttt{Wordification n=3} ($815 \to 201{,}983$), measuring \textbf{true OS peak RSS} reverses naive Python-heap conclusions. At $C=24$, \RelSQ{} consumes \textbf{1,274~MB} RSS and \textbf{29.6~s} (the highest memory and slowest runtime of all 10 methods!), compared to \texttt{Wordification n=3} ($898$~MB, $4.55$~s), \texttt{PyG R-GCN} ($888$~MB, $8.29$~s), Cross2 $\to$ DSSD ($551$~MB, $0.82$~s), \texttt{Popper 5.0} ($351$~MB, $12.6$~s), and \texttt{RELAGGS} ($344$~MB, $0.09$~s). PyTorch's base runtime (~450~MB) plus dense batched attention activations ($B \times H \times m \times m$, where $m$ grows linearly with $C$) dominate the footprint.
+  \item \textbf{Axis 2 --- Dataset Size ($N \in \{500, 1{,}000, 2{,}500, 5{,}000, 10{,}000\}$, Fig.~\ref{fig:scale-size-fanout}a--b):} As $N$ scales $20\times$, \RelSQ{}'s peak RSS grows gently ($706 \to 948$~MB, tracking PyG R-GCN's $660 \to 942$~MB) because mini-batching bounds per-step activation memory, whereas Cross2 $\to$ DSSD/SSD++ climbs faster in tabular matrix storage ($378 \to 753$~MB). However, \RelSQ{} remains the slowest method on CPU ($4.6 \to 80.5$~s vs.\ \texttt{PyG R-GCN} $39.7$~s, \texttt{Popper 5.0} $19.3$~s, Cross2 $\to$ SSD++ $2.6$~s, Cross2 $\to$ DSSD $1.3$~s, and \texttt{RELAGGS} $0.5$~s). Official \texttt{Metagol} hits its 15~s timeout at $N \ge 5{,}000$.
+  \item \textbf{Axis 3 --- Child Rows per Target Entity ($M \in \{2, 4, 8, 16, 32\}$, Fig.~\ref{fig:scale-size-fanout}c--d):} This axis exposes \RelSQ{}'s single sharpest architectural bottleneck. Because dense self-attention allocates $O(m^2)$ score matrices where $m \propto M$, increasing fan-out $M$ from $2$ to $32$ drives \RelSQ{} from $458$~MB / $2.36$~s up to \textbf{2,209~MB / 81.8~s}. Over the exact same sweep, sparse $O(M)$ **PyG R-GCN** stays at \textbf{816~MB / 9.5~s} (2.7$\times$ less RAM, 8.6$\times$ faster), Cross2 $\to$ DSSD stays at $430$~MB / $0.67$~s, and \texttt{Popper 5.0} finishes in $7.07$~s ($375$~MB).
+  \item \textbf{Axis 4 --- Rule-Budget Control on Planted $K^*=2$ ($K_{\max} \in \{1..5\}$, Fig.~\ref{fig:windsor-mdl}b):} Without MDL stopping, both Cross2 $\to$ DSSD and Fixed-K \RelSQ{} emit rules linearly up to $K_{\max}$ ($1 \to 5$). W1 $\to$ SSD++ emits $0$ rules (lost co-reference). Cross2 $\to$ Official RuleList SSD++ automatically stabilizes at $\hat{K}=4$ rules regardless of $K_{\max}$ (slight over-splitting of the two planted clauses into 4 conjunctions). \RelSQ{} + MDL stops automatically independent of $K_{\max}$, though under our fast 35-epoch sequential budget it stops conservatively at $\hat{K}=1$ rather than $2$, highlighting that sequential MDL stopping in neural learners is sensitive to whether slot $k=2$ has fully converged before its training MDL gain is evaluated.
+\end{enumerate}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_true_rss_distractors.pdf}
+  \caption{Experiment 6 (Axis 1): Scaling with distractor attributes per table $C \in \{2..24\}$ across all 10 algorithms. (a) \RelSQ{} keeps atomic token vocabulary tiny ($110$ vs.\ $201{,}983$ for $n=3$ Wordification), but (b) true isolated-subprocess OS peak RSS and (c) CPU wall-clock runtime show \RelSQ{} is the heaviest ($1{,}274$~MB) and slowest ($29.6$~s) method due to PyTorch overhead and dense $O(m^2)$ attention buffers.}
+  \label{fig:scale-distractors}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_true_rss_size_and_fanout.pdf}
+  \caption{Experiment 6 (Axes 2 \& 3): Scaling with dataset size $N \in [500, 10{,}000]$ (top) and child rows per target entity $M \in [2, 32]$ (bottom) across all 9 methods. Panels (c)--(d) expose dense self-attention's quadratic $O(M^2)$ bottleneck: at $M=32$, \RelSQ{} reaches $2{,}209$~MB and $81.8$~s, whereas sparse $O(M)$ PyG R-GCN stays at $816$~MB and $9.5$~s.}
+  \label{fig:scale-size-fanout}
+\end{figure}
+
+% ----------------------------------------------------------------------------
+\subsection{Exploratory Note on Differentiable Scientific Language Bias}
+\label{sec:exp-zoo}
+
+To check whether the nuisance-conditioning mechanism motivated by the elephant characterization analogy (Section~\ref{sec:language-bias}) works as intended, we ran an exploratory 3-seed check on the synthetic \emph{Cross-Cutting Zoo} schema ($N=1{,}200$, where high-variance demographic nuisances $Z$ drive raw target variance while a cross-cutting 2-hop morphological subgroup $S^*$ adds a subtler residual lift). Unconditioned Wordification and unconditioned \RelSQ{} both latch onto the loudest nuisance (\texttt{elephants\_sex\_label=male}, Jaccard with $S^*$ of $0.194 \pm 0.020$ and $0.211 \pm 0.025$, nuisance $\mathrm{NMI} = 1.000$ and $0.253 \pm 0.102$, \texttt{ddof=1}). Residualizing against $\hat{m}_0(Z)$ with an orthogonality penalty collapses nuisance $\mathrm{NMI}$ to $0.0024 \pm 0.0019$ and achieves \textbf{exact membership recovery} ($\text{Jaccard}(S, S^*) = 1.0000 \pm 0.0000$, soft-to-hard fidelity $= 1.0000$) on every seed. Notably, its literal-level Rule $F_1$ is $0.8000 \pm 0.0000$ (precision $1.000$, recall $0.667$) because the extracted 2-literal rule (\texttt{body\_part=ears} $\land$ \texttt{level=high}) is already logically sufficient to select $S^*$ without the redundant third planted attribute (\texttt{metric\_type=size}). Because this check used only 3 seeds and a single synthetic schema, we treat it strictly as a proof-of-concept for future biomedical validation rather than a headline benchmark win.
+
+% ============================================================================
+\section{Advantages, Disadvantages, Failure Modes, and Practical Guidance}
+\label{sec:discussion}
+
+Rather than portraying \RelSQ{} as a universal replacement for classical propositionalization, ILP, or graph neural networks, our parity experiments allow a candid assessment of where schema-masked relational attention helps, where it clearly fails, and which tool a practitioner should actually choose. Table~\ref{tab:tradeoffs} summarizes the head-to-head engineering trade-offs across all evaluated families.
+
+\begin{table}[!htp]
+\centering
+\caption{Candid head-to-head comparison of relational subgroup discovery and graph learning families based directly on Experiments 1--6.}
+\label{tab:tradeoffs}
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{@{} >{\raggedright\arraybackslash}p{2.0cm} >{\raggedright\arraybackslash}p{2.2cm} >{\raggedright\arraybackslash}p{2.5cm} >{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}p{2.0cm} @{}}
+\toprule
+\textbf{Method Family} & \textbf{Best Regime} & \textbf{Key Strengths} & \textbf{Key Weaknesses} & \textbf{Rule Output}\\
+\midrule
+\textbf{Cross2 $\to$ Official DSSD} & Small--medium $N$, 2-hop joins, high noise & Sub-second speed; strong at 25\% noise \& $N{=}1.5\text{k}$ prob.\ SD; TF counts handle \texttt{COUNT} & Provably fails 3-way co-ref (0.000); $O((TC)^2)$ features; fixed-$K$ budget & Hard propositional / compound rules\\
+\textbf{Cross2 $\to$ Official SSD++} & Single-table \& disjunctive multi-rule SD & Automatic MDL rule count; dominates single-table benchmarks (0.19--0.25); fast & Fragments on large-$N$ noisy prob.\ SD (0.002 at $N{=}10\text{k}$); loses co-ref with W1 & Hard ordered MDL rule list\\
+\textbf{RELAGGS / Cond-Agg} & Numeric / multi-table aggregations & Fastest (<0.5s, <450~MB); strong on \texttt{Mutag-188}, \texttt{Carcinog.}, \texttt{F1 Drivers}, \texttt{Zendo2} & Unconditional RELAGGS fails conditional filters (0.005); Cond-Agg needs manual templates & Hard aggregate rules\\
+\textbf{Official Popper 5.0 (\texttt{--noisy})} & Small-$N$ multi-table ($N \le 1\text{k}$), noisy logic & Wins \texttt{Mutag-42} \& \texttt{IMDb Top}; strong under 5--25\% noise; compact exact Prolog & Cannot express numeric/count aggregates; slow/timeouts on 3-way w/ distractors \& 6-table $N{=}4\text{k}$ & Hard first-order Prolog program\\
+\textbf{Official Metagol} & Noise-free recursive / structured logic & Genuine predicate invention (\texttt{target\_1}); tiny memory on small $N$ & Collapses to 0.000 at $\ge 5\%$ noise; 15s timeouts at $N \ge 5\text{k}$ or $M=32$ & Hard Prolog + invented preds.\\
+\textbf{Official PyG R-GCN (BB)} & High fan-out $M$, 3-way parity, prediction & Solves 10/10 3-way parity; $O(M)$ memory \& 8.6$\times$ faster than \RelSQ{} at $M{=}32$; top BB score & Pure black box; no standalone Prolog rules; trails on small-$N$ noise & None (black-box predictions)\\
+\textbf{\RelSQ{} / \RelSQ{}-Hybrid (Ours)} & Large-$N$ noisy multi-table ($N \ge 4\text{k}$), mixed existential + conditional agg., soft bias & Unified atomic-token input; strong on \texttt{RelBench F1 DNF} \& $N{\ge}5\text{k}$ prob.\ SD; emits executable existential + \texttt{COUNT}/\texttt{AVG} Prolog; supports soft nuisance/cost bias & Slowest CPU wall-clock (30--82s); highest true OS RSS and $O(M^2)$ fan-out blowup (2.2~GB at $M{=}32$); 6/10 3-way parity saddle; trails single-table SSD++ & Hard executable Prolog (existential + \texttt{COUNT}/\texttt{AVG})\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Genuine Advantages of \RelSQ{}}
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Single Unified Pipeline Without Materializing Compound Joins:} \RelSQ{} operates directly on linear-size atomic vocabularies ($131$--$363$ tokens on RelBench \texttt{rel-f1} vs.\ $3{,}933$--$4{,}049$ Cross-2 features) without hand-engineering join templates or combinatorial feature tables.
+  \item \textbf{Executable Conditional-Aggregate Prolog Rules on Large Real Multi-Table Data:} Unlike existential-only ILP (Popper, Metagol) or unconditional RELAGGS, \RelSQ{}-Hybrid discovers and renders concise, domain-interpretable conditional-average and conditional-count Prolog clauses directly from large 6-table schemas---significantly beating \texttt{DSSD Top1}, \texttt{RELAGGS}, and \texttt{Cond-Agg} on RelBench \texttt{rel\_f1\_dnf} ($N=4{,}000$, $p \le 0.034$).
+  \item \textbf{Large-$N$ Probabilistic Scalability:} On probabilistic risk cohorts ($45\%$ vs.\ $10\%$) where noise-free ILP fails, Popper suffers search variance, and official SSD++ fragments, \RelSQ{} converges cleanly to the theoretical ceiling at $N \in \{5{,}000, 10{,}000\}$ while emitting exact hard Prolog clauses.
+  \item \textbf{Native Differentiable Language Bias:} Residualized nuisance conditioning and soft token-cost penalties integrate directly into the gradient objective without rewriting discrete search heuristics, enabling cross-cutting characterization where standard learners latch onto dominant confounders.
+\end{enumerate}
+
+\subsection{Concrete Disadvantages and Empirical Failure Modes}
+Equally important are six concrete failure modes exposed by our experiments:
+\begin{enumerate}[leftmargin=1.4em]
+  \item \textbf{Quadratic $O(M^2)$ Fan-Out Bottleneck and High True OS Peak RSS:} Because dense self-attention materializes $m \times m$ score tensors per batch, scaling child rows per entity to $M=32$ drives \RelSQ{} to $2{,}209$~MB RAM and $81.8$~s on CPU---versus $816$~MB and $9.5$~s for sparse $O(M)$ PyG R-GCN and $430$~MB / $0.67$~s for Cross2 $\to$ DSSD. On databases with high-fan-out event logs ($M \ge 50$ transactions per user), dense self-attention is currently impractical without sparse attention kernels or message-passing backbones.
+  \item \textbf{Slowest Wall-Clock Speed on CPU:} Across every scaling sweep, \RelSQ{} is $15\times$--$100\times$ slower on CPU than propositionalized DSSD, SSD++, and RELAGGS. When $n=2$ propositionalization fits comfortably in RAM (which holds on all classic benchmarks and even RelBench \texttt{rel-f1}), fast symbolic pipelines iterate orders of magnitude faster.
+  \item \textbf{3-Way Parity Optimization Saddle:} Although Proposition~\ref{prop:hop-reach} shows \RelSQ{} can express 3-hop trees, softmax-normalized attention averages neighbor representations and stalls in a zero-gradient parity saddle on 6/10 seeds of Experiment~1---whereas unnormalized sum-aggregating R-GCN solves 10/10 seeds.
+  \item \textbf{Poor Sample Efficiency on Small-$N$ / Heavy-Noise Data:} At $N \le 1{,}500$ with $25\%$ flip noise or small real cohorts (\texttt{IMDb Top} $N=166$, \texttt{Zendo2} $N=200$), neural over-parameterization causes higher variance and lower test WRAcc than Cross2 $\to$ DSSD, \texttt{RELAGGS}, and \texttt{Popper 5.0}.
+  \item \textbf{Single-Rule Ceiling on Disjunctive Data and Soft-to-Hard Fidelity Gap:} On disjunctive single-table benchmarks (\texttt{Tic-Tac-Toe}, \texttt{Mushroom}), extracting one conjunctive clause drops WRAcc dramatically below multi-rule \texttt{Official SSD++} (fidelity $0.631$ on Tic-Tac-Toe). Even on multi-table \texttt{Carcinogenesis} (fidelity $0.526$) and \texttt{rel\_f1\_dnf} (fidelity $0.673$), a noticeable gap remains between the soft network ($0.042$, $0.052$) and the single extracted hard rule ($0.015$, $0.037$).
+  \item \textbf{No Statistically Significant Gain from Sparse Entmax or Small-Sample EMM:} Our ablations showed $1.5$-Entmax offers zero measurable benefit over standard Softmax ($p=0.977$), and small-sample correlation EMM on Windsor Housing fails to clear the DFD randomization null ($p \ge 0.086$).
+\end{enumerate}
+
+\subsection{Practical Decision Guide and Architectural Next Steps}
+Based on our results, practitioners can apply a straightforward rule of thumb:
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Single-table or disjunctive subgroup discovery:} Use \textbf{Official SSD++ (\texttt{RuleList})} for automatic MDL rule lists, or \textbf{Official \texttt{pysubgroup} DSSD} for diverse top-$K$ sets.
+  \item \textbf{Small multi-table databases ($N \le 1{,}000$) with clean or moderately noisy existential structure:} Use \textbf{Official Popper~5.0 (\texttt{--noisy})} for crisp Prolog programs, paired with \textbf{RELAGGS} or \textbf{Cond-Agg $\to$ DSSD} if numeric aggregations matter.
+  \item \textbf{Large, noisy multi-table databases ($N \ge 4{,}000$) with moderate fan-out ($M \le 15$) requiring interpretable conditional-aggregate rules or nuisance deconfounding:} \textbf{\RelSQ{}-Hybrid} is a competitive, auditable option---provided extracted hard rules are validated out-of-sample (and against a DFD null for EMM).
+  \item \textbf{High-fan-out relational graphs ($M \ge 20$) or purely predictive tasks:} Use sparse message-passing \textbf{PyG R-GCN} (or heterogeneous GNNs from RDL~\cite{fey2024rdl}).
+\end{itemize}
+
+Crucially, our findings point directly to the most promising next architectural step: \textbf{replacing \RelSQ{}'s dense $O(M^2)$ schema-masked Transformer encoder with a sparse $O(|E|)$ sum-aggregating relational GNN (such as R-GCN with gated edge attention), while retaining \RelSQ{}'s subgroup-query pooling, prior-balanced WRAcc objective, differentiable language bias, and executable existential/conditional-aggregate Prolog extractors}. Such a hybrid directly inherits R-GCN's 10/10 parity convergence and $8.6\times$ fan-out speed/memory advantage while preserving \RelSQ{}'s symbolic rule output. Adding boosting-style iterative covering for multi-rule extraction would similarly close the disjunctive gap against SSD++.
+
+% ============================================================================
+\section{Conclusion}
 \label{sec:conclusion}
 
-Viewing relational Transformers through propositionalization and dyadic predicate invention bridges two communities that rarely speak the same language. Empirically, five lessons stand out: (1)~strict schema masking is essential not just for accuracy, but to prevent cross-row signal laundering during Prolog rule extraction; (2)~shift-invariant logit orthogonality prevents nuisance-invariance penalties from collapsing subgroup membership; (3)~augmenting existential pooling with gated conditional \code{AVG}/\code{COUNT} aggregates unlocks both synthetic aggregate benchmarks and real molecular/relational datasets such as \code{Carcinogenesis}, \code{Mutagenesis-188}, and \code{IMDb Top}; (4)~differentiable EMM generalizes cleanly across model classes, outperforming Wordification on real Windsor Housing Correlation EMM; and (5)~comparing directly against exact ILP (real SWI-Prolog Metagol), classification-objective noisy ILP (Popper-Noisy), and explicit two-stage \code{Propositionalization $\to$ DSSD/SSD++} clarifies each paradigm's niche---exact ILP breaks immediately under label noise, classification ILP fails probabilistic risk cohorts below $50\%$ purity, two-stage DSSD/SSD++ is strictly gated by its Stage-1 propositionalizer's combinatorial blowup, and end-to-end \SQRT{} outperforms all four on 6 of 8 real benchmarks.
+We studied schema-masked relational attention (\RelSQ{}) as a bridge between symbolic propositionalization, inductive logic programming, and relational deep learning for supervised subgroup discovery. Formally, we proved pre-join co-reference collapse, established that 1-hop schema-masked attention has linear-$L$ hop reach (correcting the $2^L$ repeated-squaring analogy to Metagol), and showed why prior-balanced WRAcc-aligned cross-entropy induces a black-box classifier ceiling that makes strict hard-rule evaluation mandatory. Empirically, benchmarking \RelSQ{}'s extracted hard Prolog rules against official upstream implementations of Popper~5.0, Metagol, RuleList (SSD++), \texttt{pysubgroup}~2.0 (DSSD/EMM), and PyTorch Geometric R-GCN---including two multi-table tasks from RelBench \texttt{rel-f1}, DFD randomization nulls, and true OS peak RSS---yielded a balanced, reproducible picture. \RelSQ{}-Hybrid extracts accurate, domain-meaningful conditional-aggregate Prolog rules on large noisy multi-table databases where existential ILP and unconditional aggregation struggle, while its dense $O(M^2)$ attention incurs steep CPU runtime and fan-out memory costs that motivate sparse message-passing neural-symbolic hybrids in future work.
 
-\paragraph{Limitations and Future Work.}
-(1)~\emph{Small-$N$ and heavy-noise variance:} on tiny or heavily noisy low-SNR relational datasets where Cross-Table Wordification ($n=2$) fits comfortably in memory (e.g., \code{Trains}, \code{Zendo2-10\%}, or $15\%\text{--}25\%$ noise at $N=1{,}500$), discrete \code{Cross2 $\to$ SSD++} remains lower-variance than a gradient-trained Transformer, and small-$N$ MDL stopping should score on the full training split as in SSD++. (2)~\emph{Aggregate Prolog rule rendering:} our current Skolem extractor outputs pure existential Prolog clauses; extending it to render learned conditional aggregate thresholds (e.g., \code{avg(A, (has\_tx(X, T), category(T, wire), amount(T, A)), Avg), Avg >= 75}) directly from the gated aggregate head is an immediate next step. (3)~\emph{Numeric thresholds and recursive programs:} learnable continuous interval thresholds and block-schema sparse attention for dense hub graphs remain open extensions, while general recursive program synthesis~\cite{cropper2021popper} lies outside bounded-depth subgroup discovery.
-
-\paragraph{Conclusion.}
-We presented \SQRT{}, uniting Wordification, PropStar, classic relational propositionalization (LINUS, WARMR/Aleph, RSD, TreeLiker, RELAGGS), explicit subgroup-set discovery (DSSD, SSD++), Metagol-style dyadic predicate invention, complex aggregates, general EMM, and MDL stopping. By preserving entity co-reference through strict schema-masked self-attention, supporting both existential and conditional aggregate pooling, and extracting Prolog rules whose heads serve as invented predicates, \SQRT{} scales interpretable relational subgroup discovery beyond combinatorial propositionalization.
+\paragraph{Reproducibility.}
+All code, synthetic generators, RelBench \texttt{rel-f1} preprocessing scripts, official baseline wrappers, and experiment runners are organized cleanly in our accompanying repository, with exact upstream package versions documented in Table~\ref{tab:provenance}.
 
 \bibliographystyle{splncs04}
 \bibliography{references}

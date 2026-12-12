@@ -37,6 +37,11 @@ slurm-*.err
 .DS_Store
 .env
 
+# Third-party upstream clones (installed locally; see paper/README for exact repos)
+third_party/Popper/
+third_party/RuleList/
+third_party/python-rdm/
+
 # LaTeX build artifacts
 paper/*.aux
 paper/*.bbl
