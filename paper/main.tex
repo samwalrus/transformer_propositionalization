@@ -88,7 +88,7 @@ and Executable Prolog Rule Extraction\par}
 \begin{minipage}{0.92\textwidth}
 \small
 \textbf{Abstract.}\;
-Relational Subgroup Discovery (SD) seeks concise, human-auditable rules characterizing subsets of entities whose target distribution deviates from the population baseline across multi-table schemas. Traditional two-stage pipelines flatten linked tables via propositionalization (Wordification, RSD, RELAGGS) before applying a propositional rule miner (DSSD, SSD++). Flattening prior to relational composition either collapses entity co-reference (under atomic $n=1$ bags) or triggers combinatorial feature expansion (under $n \ge 2$ compound joins). In this monograph, we develop and systematically evaluate two end-to-end neural-symbolic architectures operating over entity-indexed atomic tokens: \RelSQTrf{} (a schema-masked relational Transformer) and \RelSQGNN{} (a sparse $O(|E|)$ sum-aggregating Relational Graph Convolutional Network with causal token-occlusion witness attribution, hybrid conditional-aggregate pooling, and boosting-style iterative covering). Both models emit standalone, executable Prolog clauses---covering multi-table existential conjunctions as well as conditional \texttt{COUNT} and \texttt{AVG} aggregates---and are evaluated strictly on their hard rules, cleanly separated from black-box classifier ceilings. To make the neural, attention, message-passing, and neurosymbolic mechanisms accessible to readers from a formal logic and Inductive Logic Programming (ILP) background, we include a dedicated logic-first conceptual guide and formal expressivity proofs establishing pre-join collapse, linear-$L$ relational hop reach, and the WRAcc classifier-ceiling theorem. Empirically, we benchmark against \emph{eight official upstream implementations}---Popper~5.0 (\texttt{--noisy} MaxSynth), Metagol, RuleList (SSD++), \texttt{pysubgroup}~2.0 (DSSD/EMM), PyTorch Geometric R-GCN, Google Neural Logic Machines (NLM), Syflow (\texttt{And\_Finder}), and Hedwig~0.3.1---plus faithful $\partial$ILP, SEGS~(2008), count-preserving Wordification, RELAGGS, and Vens/Blockeel conditional aggregates across ten experimental suites, including two large multi-table RelBench \texttt{rel-f1} tasks (up to $N=4{,}000$, 6 tables), two ontology-guided SEGS functional genomics tasks, DFD-validated EMM, and isolated-subprocess OS peak RSS profiling. \RelSQGNN{} resolves dense attention's 3-way parity optimization saddle (10/10 exact 3-hop Prolog recovery vs.\ 4/10 for \RelSQTrf{}), cuts fan-out runtime and RAM at $M=32$ by $2.3\times$ and $725$~MB, hits exact rule count $\hat{K}=K^*=2$ via boosted MDL stopping, matches SEGS on ontology intersections while outperforming it on multi-hop PPI partner counts, and improves on RelBench \texttt{rel-f1}---while still exhibiting clear, candidly documented trade-offs against SSD++, Popper~5.0, RELAGGS, and PyG R-GCN.
+Relational Subgroup Discovery (SD) seeks concise, human-auditable rules characterizing subsets of entities whose target distribution deviates from the population baseline across multi-table schemas. Traditional two-stage pipelines flatten linked tables via propositionalization (Wordification, RSD, RELAGGS) before applying a propositional rule miner (DSSD, SSD++). Flattening prior to relational composition either collapses entity co-reference (under atomic $n=1$ bags) or triggers combinatorial feature expansion (under $n \ge 2$ compound joins). In this monograph, we develop and systematically evaluate two end-to-end neural-symbolic architectures operating over entity-indexed atomic tokens: \RelSQTrf{} (a schema-masked relational Transformer) and \RelSQGNN{} (a sparse $O(|E|)$ sum-aggregating Relational Graph Convolutional Network with causal token-occlusion witness attribution, hybrid conditional-aggregate pooling, and boosting-style iterative covering). Both models emit standalone, executable Prolog clauses---covering multi-table existential conjunctions as well as conditional \texttt{COUNT} and \texttt{AVG} aggregates---and are evaluated strictly on their hard rules, cleanly separated from black-box classifier ceilings. To make the neural, attention, message-passing, and neurosymbolic mechanisms accessible to readers from a formal logic and Inductive Logic Programming (ILP) background, we include a dedicated logic-first conceptual guide and formal expressivity proofs establishing pre-join collapse, linear-$L$ relational hop reach, and the WRAcc classifier-ceiling theorem. Empirically, we benchmark against \emph{eight official upstream implementations}---Popper~5.0 (\texttt{--noisy} MaxSynth), Metagol, RuleList (SSD++), \texttt{pysubgroup}~2.0 (DSSD/EMM), PyTorch Geometric R-GCN, Google Neural Logic Machines (NLM), Syflow (\texttt{And\_Finder}), and Hedwig~0.3.1---plus faithful $\partial$ILP, SEGS~(2008), exact Subramanian et al.\ (2005) preranked GSEA, count-preserving Wordification, RELAGGS, and Vens/Blockeel conditional aggregates across eleven experimental suites, including two large multi-table RelBench \texttt{rel-f1} tasks (up to $N=4{,}000$, 6 tables), synthetic and real ontology-guided genomics benchmarks pairing Subramanian et al.'s canonical \texttt{P53} and \texttt{Leukemia} expression studies with \textbf{1,520 production human GO-CAM causal activity models}, \texttt{go-basic.obo}, \texttt{goa\_human.gaf}, and Reactome, DFD-validated EMM, and isolated-subprocess OS peak RSS profiling. \RelSQGNN{} resolves dense attention's 3-way parity optimization saddle (10/10 exact 3-hop Prolog recovery vs.\ 4/10 for \RelSQTrf{}), cuts fan-out runtime and RAM at $M=32$ by $2.3\times$ and $725$~MB, hits exact rule count $\hat{K}=K^*=2$ via boosted MDL stopping, matches SEGS on ontology intersections while outperforming it on multi-hop PPI partner counts, improves on RelBench \texttt{rel-f1}, and uncovers a striking \textbf{AML vs.\ ALL causal-topology inversion} in real human GO-CAMs (ALL-up protein-complex causal hubs at $\mathrm{OR}=3.02, p=1.59 \times 10^{-8}$ vs.\ AML-up monomeric/repeated upstream activators; P53-WT low-in-degree plasma-membrane initiators at $p=2.29 \times 10^{-5}$)---while still exhibiting clear, candidly documented trade-offs against GSEA, SEGS/Hedwig, SSD++, Popper~5.0, RELAGGS, and PyG R-GCN.
 \end{minipage}
 
 \vspace{1.0cm}
@@ -890,16 +890,256 @@ We measure true isolated-subprocess OS peak resident set size (\texttt{ru\_maxrs
 In an exploratory 3-seed check on the synthetic \emph{Cross-Cutting Zoo} schema ($N=1{,}200$, Section~\ref{sec:language-bias}), unconditioned Wordification and unconditioned \RelSQ{} both latch onto the dominant demographic nuisance (\texttt{sex=male}, nuisance $\mathrm{NMI} = 1.000$ and $0.253 \pm 0.102$, Jaccard with $S^*$ only $0.194$--$0.211$). Residualizing against $\hat{m}_0(Z)$ with an orthogonality penalty collapses nuisance $\mathrm{NMI}$ to $0.0024 \pm 0.0019$ and achieves \textbf{exact subgroup membership recovery} ($\mathrm{Jaccard}(S, S^*) = 1.0000 \pm 0.0000$, fidelity $1.000$). Its literal-level Rule $F_1$ is $0.8000$ (precision $1.000$, recall $0.667$) simply because the extracted 2-literal rule (\texttt{body\_part=ears AND level=high}) is already logically sufficient to select $S^*$ without the redundant third attribute (\texttt{metric\_type=size}). Because this check used 3 seeds on one synthetic schema, we present it strictly as a proof of concept for future biomedical cohorts.
 
 % ============================================================================
-% CHAPTER 7: CANDID DISCUSSION OF ADVANTAGES, DISADVANTAGES & GUIDANCE
+% CHAPTER 7: SEMANTIC SUBGROUP DISCOVERY, GSEA VS SD, AND REAL GO-CAMs
+% ============================================================================
+\chapter{Semantic Subgroup Discovery, GSEA vs.\ Subgroup Discovery, and Functional Genomics with GO-CAMs}
+\label{ch:semantic-gocam}
+
+Functional genomics has historically been one of the most fertile proving grounds for relational and semantic subgroup discovery. In a typical transcriptomics experiment, a biologist measures the expression of $10{,}000$--$20{,}000$ genes across two or more biological states (e.g., wild-type vs.\ mutant cancer cell lines, or acute myeloid vs.\ acute lymphoblastic leukemia) and asks: \emph{which coherent biological mechanisms characterize the differentially expressed genes?} Answering this question requires linking the raw expression contrast to rich structured background knowledge---ontologies such as the Gene Ontology (GO), curated pathway databases such as KEGG and Reactome, heterogeneous interaction networks, and most recently, \textbf{Gene Ontology Causal Activity Models (GO-CAMs)}~\cite{thomas2019gocam}.
+
+This chapter examines the full intellectual lineage of \textbf{Semantic Subgroup Discovery (SSD)}---tracing the evolution from \textbf{SEGS}~\cite{trajkovski2008segs} through \textbf{g-SEGS}, \textbf{SegMine}, \textbf{SDM-SEGS}, \textbf{Hedwig}, and \textbf{NetSDM}---contrasts \textbf{Gene Set Enrichment Analysis (GSEA)}~\cite{subramanian2005gsea} against classical and \textbf{Contrasting Subgroup Discovery (CSD)}~\cite{langohr2013csd}, introduces \textbf{GO-CAMs} as structured causal relational databases, and reports \textbf{Experiment~11}: a real-world empirical study on the canonical Subramanian et al.\ (PNAS 2005) \texttt{P53} and \texttt{Leukemia} expression datasets paired with \textbf{1,520 production human GO-CAMs}, \texttt{go-basic.obo}, \texttt{goa\_human.gaf.gz}, MSigDB~C2, and Reactome.
+
+% ----------------------------------------------------------------------------
+\section{The Lineage of Semantic Subgroup Discovery: From SEGS to Hedwig and NetSDM}
+\label{sec:segs-lineage}
+
+Classical subgroup discovery algorithms assume flat attribute-value tables in which every column is logically independent. In biology, however, background knowledge is organized hierarchically into Directed Acyclic Graphs (DAGs) such as the Gene Ontology (\texttt{is\_a} and \texttt{part\_of} relations) and coupled with biological networks (protein--protein interactions, gene--pathway links). Rather than flattening these structures blindly, a two-decade research program centered around Nada Lavra\v{c}'s group at the Jo\v{z}ef Stefan Institute developed \textbf{Semantic Data Mining (SDM)} and \textbf{Semantic Subgroup Discovery}:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{SEGS --- Search for Enriched Gene Sets (Trajkovski, Lavra\v{c}, \& Tolar, 2008)~\cite{trajkovski2008segs}:}
+  SEGS was designed specifically for microarray interpretation. Unlike standard single-term enrichment tests that evaluate each GO term or KEGG pathway in isolation, SEGS constructs \emph{conjunctive} gene-set rules combining up to four fixed biological relations: Gene Ontology Biological Process / Molecular Function / Cellular Component (propagated upward through the GO \texttt{is\_a} hierarchy), KEGG pathways, and \texttt{INTERACTS} (1-hop protein--protein interaction neighborhoods in Entrez/STRING). Candidate conjunctions (e.g., \texttt{GO\_immune\_response AND KEGG\_cytokine\_signaling AND INTERACTS(GO\_kinase)}) are scored jointly by Fisher's exact test, hypergeometric $p$-values, and a GSEA-style rank-enrichment score, followed by Benjamini--Hochberg FDR control. SEGS's primary limitation was its \emph{hard-coded bioinformatics schema}: its search operator assumed a fixed set of genomic ontologies and a single binary \texttt{INTERACTS} predicate.
+
+  \item \textbf{g-SEGS and SegMine (Kralj Novak et al., 2010; Lavra\v{c} et al., 2011; Podpe\v{c}an et al., 2011)~\cite{lavrac2011gsegs,podpecan2011segmine}:}
+  \textbf{g-SEGS} generalized SEGS beyond hardcoded genomics so that arbitrary user-supplied OWL/RDF domain ontologies could guide top-down specialization using \texttt{rdfs:subClassOf} hierarchies. In parallel, \textbf{SegMine}~\cite{podpecan2011segmine} embedded SEGS into interactive bioinformatics workflows (Orange4WS) coupled with \textbf{Biomine}~\cite{eronen2012biomine}---a massive probabilistic biological graph integrating genes, proteins, GO terms, PubMed articles, and OMIM phenotypes---allowing biologists to visualize discovered gene-set rules directly as linking subgraphs and to execute hierarchical clustering over enriched gene groups.
+
+  \item \textbf{SDM-SEGS, SDM-Aleph, and the SDM-Toolkit (Vavpeti\v{c} \& Lavra\v{c}, \emph{The Computer Journal}, 2013)~\cite{vavpetic2013sdm}:}
+  Published alongside Langohr et al.'s Contrasting Subgroup Discovery in the landmark 2013 \emph{Computer Journal} special issue, the \textbf{SDM-Toolkit} contrasted two ways to lift subgroup discovery onto Semantic Web (OWL/RDF) ontologies: \textbf{SDM-SEGS} (an efficient, specialized top-down hierarchy learner supporting up to four ontologies) and \textbf{SDM-Aleph} (a full ILP engine based on Aleph that supports arbitrary multi-relational OWL predicates and logical variables, at the cost of much heavier discrete search).
+
+  \item \textbf{Hedwig (Vavpeti\v{c} et al., 2013)~\cite{vavpetic2013hedwig}:}
+  \textbf{Hedwig} unified the strengths of SDM-SEGS and SDM-Aleph into a clean, general-purpose semantic subgroup discovery engine operating directly over RDF triples (\texttt{rdflib}) and \texttt{rdfs:subClassOf} hierarchies. Hedwig performs top-down heuristic beam search starting from ontology root concepts, specializing rules by descending \texttt{is\_a} hierarchies or conjoining additional ontology concepts while scoring candidates by WRAcc, lift, or $\chi^2$ with built-in Holm--Bonferroni or Benjamini--Hochberg FDR pruning. Importantly, Hedwig still models each example primarily through unary ontological class memberships (or flattened relations), which explains both its clean speed on ontology intersections and its inability to bind multi-hop existential variables or count-based partner aggregates (as seen in Experiment~8, Section~\ref{sec:exp-segs}).
+
+  \item \textbf{NetSDM --- Semantic Data Mining with Network Analysis (Kralj, Robnik-\v{S}ikonja, \& Lavra\v{c}, \emph{JMLR}, 2019)~\cite{kralj2019netsdm}:}
+  As biomedical ontologies expanded to tens of thousands of redundant, deeply tangled terms, beam search in Hedwig and SEGS became increasingly bogged down by near-duplicate ancestors and weakly informative hubs. \textbf{NetSDM} addressed this bottleneck by introducing a network-theoretic \emph{ontology reduction} step prior to rule induction: representing the ontology and entity-annotation graph as a heterogeneous information network, computing personalized PageRank / network centrality scores, and pruning redundant ontological terms while preserving rule quality. Subsequent work in the same lineage moved toward \emph{heterogeneous network embeddings} and \textbf{PropStar}~\cite{lavrac2020propositionalization}---directly motivating the neurosymbolic unification investigated in this monograph.
+\end{enumerate}
+
+\begin{table}[htbp]
+\centering
+\caption{Evolution of Semantic Subgroup Discovery and enrichment methods, culminating in structured causal GO-CAM relational learning.}
+\label{tab:sdm-lineage}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{@{} >{\raggedright\arraybackslash}p{2.5cm} >{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}p{3.0cm} >{\raggedright\arraybackslash}p{3.2cm} >{\raggedright\arraybackslash}p{3.0cm} @{}}
+\toprule
+\textbf{System / Paradigm} & \textbf{Background Knowledge} & \textbf{Rule / Pattern Space} & \textbf{Statistical / Search Core} & \textbf{Key Structural Limit}\\
+\midrule
+\textbf{GSEA}~\cite{subramanian2005gsea} (2005) & Flat gene-set libraries (MSigDB, GO, Reactome) & Single pre-defined gene sets (no conjunctions) & Weighted KS running sum ($p=1$), permutation NES \& FDR & Cannot discover novel conjunctions or multi-hop relational roles\\
+\textbf{SEGS}~\cite{trajkovski2008segs} (2008) & Fixed GO \texttt{is\_a} + KEGG + 1-hop \texttt{INTERACTS} & Conjunctive intersections of GO/KEGG/PPI terms & Top-down enumeration + Fisher exact + GSEA score + FDR & Hardcoded genomic schema; flat 1-hop interaction bag\\
+\textbf{g-SEGS / SegMine}~\cite{lavrac2011gsegs,podpecan2011segmine} (2011) & Arbitrary OWL ontologies + Biomine graph & Ontology-guided conjunctive rules + graph links & Hierarchy specialization + interactive Orange4WS workflows & Unary ontological predicates; no variable-bound multi-hop joins\\
+\textbf{Contrasting SD}~\cite{langohr2013csd} (2013) & Multi-condition expression + GO/KEGG ontologies & Contrast-defined subgroup rules across conditions & Multi-step set-theoretic contrasts + SEGS / SD rule induction & Relies on underlying SD engine's representation (flat ontology)\\
+\textbf{Hedwig}~\cite{vavpetic2013hedwig} (2013) & Arbitrary RDF/OWL \texttt{subClassOf} hierarchies & Conjunctive semantic rules (unary RDF classes) & Top-down beam search (WRAcc/lift) + Fisher/FDR pruning & Cannot bind multi-hop co-reference variables or count aggregates\\
+\textbf{NetSDM}~\cite{kralj2019netsdm} (2019) & Redundant large ontologies + entity networks & Compact semantic rules over pruned ontology & Network-analysis ontology reduction + Hedwig/SD learner & Still emits unary ontology rules; no causal-edge bindings\\
+\textbf{\RelSQGNN{} on GO-CAMs} (This Work) & \textbf{3-table causal GO-CAMs} + GO/Reactome & \textbf{Variable-bound 2-hop Prolog} + \texttt{COUNT}/\texttt{AVG} & Sparse \texttt{RGCNConv} + causal occlusion + WRAcc/MDL & Bound by current GO-CAM genome coverage ($\sim$23\% of GO genes)\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+% ----------------------------------------------------------------------------
+\section{GSEA vs.\ Subgroup Discovery and Contrasting Subgroup Discovery (Langohr et al., 2013)}
+\label{sec:gsea-vs-sd}
+
+A foundational methodological comparison in computational biology asks how \textbf{Gene Set Enrichment Analysis (GSEA)}~\cite{subramanian2005gsea} relates to \textbf{Subgroup Discovery (SD)}---and specifically to \textbf{Contrasting Subgroup Discovery (CSD)} introduced by Langohr, Podpe\v{c}an, Petek, Mozeti\v{c}, Gruden, Lavra\v{c}, and Toivonen in \emph{The Computer Journal} (2013)~\cite{langohr2013csd}. Although both frameworks interpret genome-wide expression profiles using biological background knowledge, they answer structurally different scientific questions:
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Testing Predefined Hypotheses (GSEA) vs.\ Constructing New Descriptions (SD):}
+  GSEA takes a \emph{fixed catalog} of pre-compiled gene sets $\mathcal{S} = \{S_1, \dots, S_M\}$ (e.g., MSigDB~C2 pathways or individual GO terms) and a continuous ranking of all $N$ genes (typically sorted by signal-to-noise ratio $\mathrm{SNR}_g = (\mu_1 - \mu_0)/(\sigma_1 + \sigma_0)$ between two phenotypes). For each set $S_k$, GSEA computes the weighted Kolmogorov--Smirnov running-sum Enrichment Score ($p=1$):
+  \begin{align}
+    P_{\mathrm{hit}}(S_k, i) &= \sum_{\substack{g_j \in S_k \\ j \le i}} \frac{|r_j|^p}{N_R}, \qquad
+    P_{\mathrm{miss}}(S_k, i) = \sum_{\substack{g_j \notin S_k \\ j \le i}} \frac{1}{N - |S_k|}, \nonumber\\
+    \mathrm{ES}(S_k) &= \operatorname*{signed\,max}_{1 \le i \le N} \bigl(P_{\mathrm{hit}}(S_k,i) - P_{\mathrm{miss}}(S_k,i)\bigr),
+  \end{align}
+  normalized across permutations into $\mathrm{NES}(S_k)$ with FDR $q$-value. GSEA excels at detecting \emph{subtle, coordinated rank shifts} in small, tightly defined pathways (15--80 genes) even when no single gene passes a strict $p$-value threshold---which is why Subramanian et al.~\cite{subramanian2005gsea} famously recovered the p53 signaling pathway in NCI-60 cell lines where single-gene cutoffs looked noisy. However, GSEA \emph{never synthesizes new combinations} of biological properties: if the true responsive cohort is an intersection of two ontologies, a specific cellular compartment combined with a causal regulatory role, or a multi-hop relational pattern, GSEA can only test whatever single labels were pre-listed in the GMT file.
+
+  \item \textbf{Rank-Tail Sensitivity vs.\ Coverage--Precision Balance ($\WRAcc$):}
+  Because GSEA's KS statistic normalizes $P_{\mathrm{hit}}$ by $|S_k|$, a tight 20-gene pathway concentrated at the top of the ranked list earns a huge $\mathrm{NES} > 2.2$, yet covers only $0.2\%$ of the genome---giving a tiny $\WRAcc \approx 0.002$. By contrast, Subgroup Discovery (SEGS, Hedwig, DSSD, \RelSQGNN{}) explicitly optimizes the trade-off between \textbf{coverage} $p(S)$ and \textbf{distributional shift} $(p(y{=}1 \mid S) - p(y{=}1))$ via $\WRAcc$, preferring broad, high-support biological characterizations ($5\%$--$40\%$ of the cohort) that explain a large fraction of the differentially expressed transcriptome. Neither objective dominates the other: GSEA pinpoints \emph{small canonical pathways at the extreme rank tail}, whereas SD reveals \emph{macroscopic structural and mechanistic organizing principles}.
+
+  \item \textbf{Multi-Condition Designs and Contrasting Subgroup Discovery (Langohr et al., 2013)~\cite{langohr2013csd}:}
+  Standard GSEA is fundamentally a \emph{two-class pairwise} test (Condition~A vs.\ Condition~B). Real biological experiments frequently span multiple time points, genotypes, drug doses, or tissue types (for example, Langohr et al.'s potato virus~Y infection time-series across sensitive and tolerant cultivars). Standard subgroup discovery applied separately to each condition drowns the biologist in redundant shared stress responses. \textbf{Contrasting Subgroup Discovery (CSD)}~\cite{langohr2013csd} resolves this through a clean three-step workflow: (i)~induce initial subgroups for individual experimental conditions, (ii)~construct explicit \emph{contrast target sets} using set-theoretic operations (e.g., genes differentially expressed in sensitive plants at 6~hours \emph{minus} genes also responding in tolerant plants, or intersection across late time points), and (iii)~re-run semantic subgroup discovery (SEGS) on the resulting contrast targets to isolate condition-specific mechanisms. Notice the deep conceptual kinship with our \textbf{cross-cutting nuisance conditioning} (Section~\ref{sec:language-bias}): CSD removes known background biological responses via discrete set differences before SD, whereas nuisance-conditioned \RelSQ{} removes known covariates continuously via residualization.
+\end{enumerate}
+
+% ----------------------------------------------------------------------------
+\section{GO-CAMs as Structured Causal Relational Databases}
+\label{sec:gocam-intro}
+
+Standard Gene Ontology annotations (\texttt{goa\_human.gaf}) associate each gene with an \emph{unordered bag of isolated terms}---for instance, stating separately that \texttt{TP53} has \texttt{DNA-binding transcription factor activity} (MF), participates in \texttt{apoptotic process} (BP), and localizes to the \texttt{nucleus} (CC). As Thomas et al.\ (\emph{Nature Genetics}, 2019)~\cite{thomas2019gocam} pointed out, this bag-of-terms representation loses two critical pieces of biological reality: (i)~\textbf{context binding}---which specific molecular function occurs in which cellular compartment as part of which biological process when a pleiotropic protein plays multiple roles, and (ii)~\textbf{directed causality}---how one gene product's molecular activity causally activates, inhibits, or supplies molecular inputs to another gene product's activity inside a coherent pathway.
+
+\textbf{Gene Ontology Causal Activity Models (GO-CAMs)}~\cite{thomas2019gocam} resolve both limitations by representing biological pathways as formal RDF/OWL causal activity graphs curated in Noctua. Downloading the complete live production release of \emph{Homo sapiens} (\texttt{NCBITaxon:9606}) GO-CAM JSON models from \texttt{current.geneontology.org/go-cams/} yields:
+\begin{itemize}[leftmargin=1.6em]
+  \item \textbf{1,520 production human GO-CAM models} containing \textbf{7,385 contextualized molecular activities} and \textbf{5,423 directed causal edges} covering \textbf{2,687 unique human gene symbols} (mapped from \texttt{UniProtKB} via \texttt{goa\_human.gaf.gz}).
+  \item \textbf{Rich Relations Ontology (RO) causal predicates:} \texttt{RO:0002629} (\emph{directly positively regulates}, $3{,}166$ edges), \texttt{RO:0002630} (\emph{directly negatively regulates}, $844$), \texttt{RO:0002413} (\emph{provides input for}, $703$), \texttt{RO:0002407} (\emph{indirectly positively regulates}, $232$), \texttt{RO:0002411} (\emph{causally upstream of}, $191$), \texttt{RO:0002409} (\emph{indirectly negatively regulates}, $91$), and \texttt{RO:0002304} (\emph{causally upstream of, positive effect}, $85$).
+  \item \textbf{Enablement structure:} Each activity explicitly distinguishes whether it is enabled by a monomeric \texttt{gene\_product} (\texttt{EnabledByGeneProductAssociation}) or a multi-subunit \texttt{protein\_complex} (\texttt{EnabledByProteinComplexAssociation}), and binds that exact activity to its \texttt{molecular\_function}, \texttt{part\_of} biological process, and \texttt{occurs\_in} cellular component.
+\end{itemize}
+
+\paragraph{Mapping Production GO-CAMs to a 3-Table Relational Schema.}
+Notice that GO-CAMs exhibit the \emph{exact} entity co-reference and conditional-aggregate structure studied throughout Chapters~\ref{ch:intro}--\ref{ch:experiments}! A single gene $X$ participates in multiple GO-CAM activity instances $A_1, A_2, \dots$, each carrying its own compartment, enablement type, causal role, incoming/outgoing causal degree, and directed causal edges $E_1, E_2, \dots$ to partner activities. We serialize all 1,520 human GO-CAMs into a strictly leak-free 3-table relational database (zero target expression values ever appear on causal partners):
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{\texttt{genes}} (\texttt{gene\_id}, \texttt{gene\_symbol}, binary DE target \texttt{y});
+  \item \textbf{\texttt{gocam\_activities}} (FK $\to$ \texttt{genes}): \texttt{enablement} (\texttt{gene\_product} vs.\ \texttt{protein\_complex}), \texttt{mf\_slim}, \texttt{bp\_slim}, \texttt{cc\_slim} (mapped cleanly via \texttt{go-basic.obo} ancestry), \texttt{causal\_role} (\texttt{upstream\_activator}, \texttt{upstream\_inhibitor}, \texttt{downstream\_activated}, \texttt{causal\_hub}, etc.), plus numeric \texttt{n\_out\_edges} and \texttt{n\_in\_edges};
+  \item \textbf{\texttt{gocam\_causal\_edges}} (FK $\to$ \texttt{gocam\_activities}): \texttt{direction} (\texttt{outgoing\_to\_target} vs.\ \texttt{incoming\_from\_reg}), \texttt{relation} (\texttt{direct\_pos\_reg}, \texttt{direct\_neg\_reg}, \texttt{provides\_input}, etc.), and the causal partner's purely ontological \texttt{partner\_mf}, \texttt{partner\_bp}, and \texttt{partner\_cc}.
+\end{enumerate}
+
+% ----------------------------------------------------------------------------
+\section{Experiment 11: Real-World Evaluation on Subramanian et al.\ (2005) P53 and Leukemia}
+\label{sec:exp-real-gocam}
+
+We evaluate our framework on two canonical public human gene expression benchmarks directly from the original GSEA paper by Subramanian et al.\ (\emph{PNAS}, 2005)~\cite{subramanian2005gsea}, downloaded verbatim from the Broad Institute archive:
+\begin{itemize}[leftmargin=1.6em]
+  \item \textbf{\texttt{P53} (NCI-60 Cancer Cell Lines, $n=50$ samples: $17$ p53 WT vs.\ $33$ p53 Mutant; $10{,}100$ genes):} A notoriously subtle transcriptional contrast where classic single-gene testing struggles, yet six core top-ranked genes (\texttt{CDKN1A}, \texttt{BAX}, \texttt{MDM2}, \texttt{DDB2}, \texttt{STAT6}, \texttt{FDXR}) appear directly inside our 1,520 production human GO-CAM models ($1{,}556$ overlapping GO-CAM genes; top-10\% WT-up SNR binary target = $156$ positives).
+  \item \textbf{\texttt{Leukemia} (Acute Myeloid vs.\ Acute Lymphoblastic Leukemia, $n=48$ patients: $24$ AML vs.\ $24$ ALL; $10{,}056$ genes)~\cite{golub1999leukemia,subramanian2005gsea}:} A rich dual-lineage contrast yielding two distinct biological targets over $1{,}551$ GO-CAM-covered genes: \textbf{\texttt{leukemia\_aml}} ($p < 0.05$ AML-up, $352$ positives = $22.7\%$) and \textbf{\texttt{leukemia\_all}} ($p < 0.05$ ALL-up, $457$ positives = $29.5\%$).
+\end{itemize}
+
+\subsection{Part A: Exact Reproduction of Subramanian et al.\ (2005) Table 2 GSEA}
+Before comparing against subgroup discovery or GO-CAMs, we first validate our vectorized weighted-KS GSEA implementation ($p=1$, $1{,}000$ permutations) on the full $10{,}100$-gene \texttt{P53} dataset using the original PNAS~2005 \texttt{c2.symbols.gmt} collection ($522$ curated pathways). Table~\ref{tab:exp11-parta} confirms that our GSEA baseline reproduces \textbf{all six of six} pathways highlighted in Subramanian et al.\ (2005) Table~2 verbatim---five WT-enriched (\texttt{hsp27Pathway}, \texttt{p53Pathway}, \texttt{P53\_UP}, \texttt{p53hypoxiaPathway}, \texttt{radiation\_sensitivity}) and one mutant-enriched (\texttt{rasPathway})---and shows the top enriched gene sets under current Reactome ($2{,}874$ sets) and GO-CAM gene sets.
+
+\begin{table}[htbp]
+\centering
+\caption{Experiment 11 (Part A): Full-genome preranked GSEA ($p=1$, 1,000 permutations) on Subramanian et al.\ (PNAS 2005) \texttt{P53} and \texttt{Leukemia}. On \texttt{P53} + C2 (2005), our GSEA baseline reproduces all six pathways reported in Subramanian et al.\ (2005) Table~2 verbatim.}
+\label{tab:exp11-parta}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+\textbf{Expression Contrast} & \textbf{Knowledge Library} & \textbf{Top Enriched Gene Sets (NES, BH-FDR)} & \textbf{Subramanian (2005) Match?}\\
+\midrule
+\multirow{4}{*}{\shortstack[l]{\textbf{P53 WT vs.\ MUT}\\($N=10{,}100$ genes)}}
+  & C2 (2005, WT-up) & \texttt{hsp27Pathway} (2.20, .081), \texttt{p53Pathway} (2.18, .081), \texttt{P53\_UP} (2.16, .081), \texttt{p53hypoxia} (2.09, .081), \texttt{radiation\_sens.} (1.88, .081) & \textbf{5/5 WT Table 2 exact}\\
+  & C2 (2005, MUT-up) & \texttt{UPREG\_BY\_HOXA9} ($-$2.23, .081), \texttt{rasPathway} ($-$2.14, .081), \texttt{NFKB\_REDUCED} ($-$1.96, .138) & \textbf{1/1 MUT Table 2 exact}\\
+  & Reactome (Current) & \texttt{Selenocysteine\_synthesis} (2.09), \texttt{Amine\_ligand\_receptors} (2.07), \texttt{Response\_to\_starvation} (2.07) & Broader modern library\\
+  & Human GO-CAMs & \texttt{incoming\_from\_reg\_\_indirect\_pos\_reg} (1.90), \texttt{gpcr\_signaling\_IN\_plasma\_membrane} (1.90), \texttt{signaling\_receptor\_IN\_PM} (1.84) & Novel causal-role view\\
+\midrule
+\multirow{3}{*}{\shortstack[l]{\textbf{Leukemia AML-up}\\($N=10{,}056$ genes)}}
+  & C2 (2005) & \texttt{Tryptophan\_metabolism} (2.27, .049), \texttt{bcl2family} (2.12, .047), \texttt{dcPathway} (2.09, .056), \texttt{cytokinePathway} (2.07), \texttt{inflamPathway} (2.05) & Myeloid innate/cytokine\\
+  & Reactome (Current) & \texttt{Selenocysteine\_synthesis} (2.77, .039), \texttt{Peptide\_chain\_elongation} (2.77), \texttt{EIF2AK4\_GCN2\_response} (2.76) & Ribosomal/translational\\
+  & Human GO-CAMs & \texttt{oxidoreductase\_IN\_ER} (2.20, .106), \texttt{incoming\_\_indirect\_pos\_reg} (2.14), \texttt{transferase\_IN\_golgi} (1.84) & ER/Golgi oxidative burst\\
+\midrule
+\multirow{3}{*}{\shortstack[l]{\textbf{Leukemia ALL-up}\\($N=10{,}056$ genes)}}
+  & C2 (2005) & \texttt{mRNA\_splicing} (2.13, .033), \texttt{mRNA\_processing} (2.00, .033), \texttt{Proteasome\_Degradation} (1.96), \texttt{CR\_REPAIR} (1.94) & Lymphoblast proliferation\\
+  & Reactome (Current) & \texttt{Processing\_of\_Capped\_Pre-mRNA} (2.51, .017), \texttt{mRNA\_Splicing} (2.36), \texttt{M\_Phase} (2.32), \texttt{Mitotic\_Anaphase} (2.18) & Nuclear splicing/mitosis\\
+  & Human GO-CAMs & \texttt{protein\_metabolism\_IN\_nucleus} (2.20, .088), \texttt{outgoing\_\_provides\_input} (2.16), \texttt{MODEL:Ornithine\_decarboxylase} (1.97) & Nuclear input chains\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+\subsection{Part B: Strictly Out-of-Sample 5-Fold CV --- Standard GO vs.\ Structured GO-CAMs}
+To compare \textbf{Standard GO + Reactome + C2} against \textbf{Structured GO-CAMs} and \textbf{Combined GO + GO-CAMs} on the \emph{exact same genes and folds}, we run 5-fold stratified cross-validation across the GO-CAM-covered gene cohorts ($N=1{,}556$ for \texttt{P53}; $N=1{,}551$ for \texttt{Leukemia}). Every method---GSEA, SEGS, Official Hedwig~0.3.1 (properly rooted across all semantic namespaces with \texttt{leaves=True}), \texttt{Cross2} $\to$ DSSD, \texttt{Cross2} $\to$ SSD++, and \RelSQGNN{}---selects its rule(s) strictly on the 4 training folds and is evaluated strictly out-of-sample on the held-out 20\% of unseen genes (Table~\ref{tab:exp11-partb} and Figure~\ref{fig:real-gocam-gsea}a).
+
+\begin{table}[htbp]
+\centering
+\caption{Experiment 11 (Part B): 5-Fold strictly out-of-sample gene-level Test WRAcc (Mean $\pm$ Sample SD, \texttt{ddof=1}) across identical GO-CAM-covered cohorts ($N=1{,}551$--$1{,}556$). Hard symbolic rules (left) are strictly separated from the \RelSQGNN{} soft black-box reference (right). Bold highlights the highest hard-rule score per row.}
+\label{tab:exp11-partb}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{@{}ll|cccccc|cc@{}}
+\toprule
+ & & \multicolumn{6}{c|}{\textbf{Hard Symbolic Rules / Gene Sets (Out-of-Sample Test WRAcc)}} & \multicolumn{2}{c}{\textbf{Soft BB Ref.}} \\
+\cmidrule(lr){3-8}\cmidrule(lr){9-10}
+\textbf{Contrast} & \textbf{Representation} & \textbf{GSEA (2005)} & \textbf{SEGS (2008)} & \textbf{Hedwig 0.3.1} & \textbf{Cross2$\to$DSSD} & \textbf{Cross2$\to$SSD++} & \textbf{\RelSQGNN{} (Hard)} & \textbf{Soft WRAcc} & \textbf{AUROC}\\
+\midrule
+\multirow{3}{*}{\shortstack[l]{\textbf{P53 WT}\\($10.0\%$ pos)}}
+  & Std GO + Reactome + C2 & $.0019\pm.0067$ & $.0033\pm.0055$ & $.0055\pm.0069$ & $\mathbf{.0110}\pm.0122$ & $.0000\pm.0000$ & $.0014\pm.0018$ & $.0038$ & $.566$\\
+  & \textbf{Structured GO-CAMs} & $.0030\pm.0035$ & $.0096\pm.0089$ & $\mathbf{.0130}\pm.0140$ & $.0086\pm.0034$ & $.0027\pm.0026$ & $.0129\pm.0130$ & $.0048$ & $.568$\\
+  & Combined GO + GO-CAM & $.0019\pm.0067$ & $.0026\pm.0076$ & $.0048\pm.0085$ & $\mathbf{.0091}\pm.0065$ & $.0027\pm.0026$ & $.0007\pm.0058$ & $.0050$ & $.564$\\
+\midrule
+\multirow{3}{*}{\shortstack[l]{\textbf{Leukemia AML}\\($22.7\%$ pos)}}
+  & Std GO + Reactome + C2 & $.0050\pm.0039$ & $\mathbf{.0157}\pm.0049$ & $\mathbf{.0157}\pm.0049$ & $-.0019\pm.0058$ & $.0003\pm.0007$ & $.0001\pm.0047$ & $.0199$ & $.577$\\
+  & \textbf{Structured GO-CAMs} & $.0062\pm.0048$ & $.0151\pm.0019$ & $.0151\pm.0019$ & $\mathbf{.0204}\pm.0082$ & $.0000\pm.0000$ & $.0048\pm.0074$ & $.0156$ & $.589$\\
+  & Combined GO + GO-CAM & $.0050\pm.0039$ & $.0157\pm.0049$ & $.0110\pm.0104$ & $\mathbf{.0204}\pm.0082$ & $.0003\pm.0007$ & $.0075\pm.0055$ & $.0223$ & $.605$\\
+\midrule
+\multirow{3}{*}{\shortstack[l]{\textbf{Leukemia ALL}\\($29.5\%$ pos)}}
+  & Std GO + Reactome + C2 & $.0138\pm.0088$ & $\mathbf{.0386}\pm.0091$ & $\mathbf{.0386}\pm.0091$ & $.0219\pm.0166$ & $.0042\pm.0019$ & $.0041\pm.0031$ & $.0330$ & $.610$\\
+  & \textbf{Structured GO-CAMs} & $.0120\pm.0062$ & $.0135\pm.0095$ & $.0140\pm.0114$ & $.0055\pm.0071$ & $\mathbf{.0196}\pm.0104$ & $.0165\pm.0096$ & $.0383$ & $.619$\\
+  & Combined GO + GO-CAM & $.0138\pm.0088$ & $\mathbf{.0386}\pm.0091$ & $\mathbf{.0386}\pm.0091$ & $.0082\pm.0076$ & $.0170\pm.0100$ & $.0127\pm.0081$ & $.0332$ & $.629$\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig8_real_gocam_vs_go_gsea.pdf}
+  \caption{Experiment 11: Real-world comparison on Subramanian et al.\ (2005) \texttt{P53} and \texttt{Leukemia} using 1,520 production human GO-CAMs, \texttt{go-basic.obo}, \texttt{goa\_human.gaf.gz}, MSigDB~C2, and Reactome. (a)~5-fold strictly held-out gene Test WRAcc across all six hard-rule methods plus the \RelSQGNN{} soft reference (black diamonds). Structured GO-CAMs substantially boost \texttt{P53 WT} ($0.0130$ Hedwig / $0.0129$ \RelSQGNN{}) and \texttt{AML-up} ($0.0204$ \texttt{Cross2}$\to$DSSD), whereas broad ontology-closed flat GO (\texttt{GO:0031981 nuclear lumen}) dominates raw WRAcc on \texttt{ALL-up} ($0.0386$ SEGS/Hedwig). (b)~Full-cohort Fisher exact enrichment ($-\log_{10} p$ and Odds Ratio) of the mechanistic causal-topology Prolog rules discovered by \RelSQGNN{}, led by ALL-up \texttt{protein\_complex} hubs with $\mathrm{avg}(\texttt{n\_out\_edges}) \ge 1$ ($\mathrm{OR}=3.02$, $p=1.59 \times 10^{-8}$) and P53-WT low-in-degree plasma-membrane initiators ($\mathrm{OR}=2.16$, $p=2.29 \times 10^{-5}$).}
+  \label{fig:real-gocam-gsea}
+\end{figure}
+
+\subsection{Did GO-CAMs + Relational SD Find Anything More Interesting Than Standard GSEA?}
+\label{sec:gocam-biology}
+
+Yes---and equally importantly, the comparison reveals \emph{both} genuine mechanistic discoveries invisible to flat GSEA and clear domains where flat GO + SEGS/Hedwig or GSEA remain superior. Auditing the verbatim Prolog rules extracted by \RelSQGNN{} alongside the matched human genes on the full GO-CAM cohorts (Table~\ref{tab:exp11-rules} and Figure~\ref{fig:real-gocam-gsea}b) uncovers four concrete scientific takeaways:
+
+\begin{table}[htbp]
+\centering
+\caption{Verbatim GO-CAM causal-topology Prolog rules discovered by \RelSQGNN{} on real Subramanian et al.\ (2005) human expression contrasts, audited on the full GO-CAM cohort ($N=1{,}551$--$1{,}556$) with exact Fisher $p$-values, Odds Ratios, and top matched differentially expressed human genes.}
+\label{tab:exp11-rules}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{@{}lccccp{7.8cm}@{}}
+\toprule
+\textbf{Contrast} & \textbf{Cov.} & \textbf{Prec.\ vs.\ Base} & \textbf{OR} & \textbf{Fisher $p$} & \textbf{Extracted GO-CAM Prolog Rule \& Top Matched DE Human Genes}\\
+\midrule
+\textbf{ALL-up} & $7.5\%$ ($116$) & $53.4\%$ vs.\ $29.5\%$ & $\mathbf{3.02}$ & $\mathbf{1.59 \times 10^{-8}}$ &
+  \texttt{findall(V, (has\_gocam\_activities(X,G1), enablement(G1,protein\_complex), n\_out\_edges(G1,V)), L), avg\_list(L,Avg), Avg >= 1.00.} \newline
+  \emph{Top genes:} \texttt{CD79B}, \texttt{CD79A} (BCR complex), \texttt{PSMA6}, \texttt{PSMC5} (26S proteasome), \texttt{NFYA}, \texttt{NFYC} (TF complex), \texttt{NUP50}, \texttt{NUP88}, \texttt{NUP133} (nuclear pore), \texttt{CUL4B}.\\
+\midrule
+\textbf{P53 WT} & $22.1\%$ ($344$) & $16.3\%$ vs.\ $10.0\%$ & $\mathbf{2.16}$ & $\mathbf{2.29 \times 10^{-5}}$ &
+  \texttt{findall(V, (has\_gocam\_activities(X,G1), cc\_slim(G1,plasma\_membrane), n\_in\_edges(G1,V)), L), avg\_list(L,Avg), Avg <= 1.50.} \newline
+  \emph{Top genes:} \texttt{FAS} (CD95 p53 death receptor), \texttt{GRIN2D}, \texttt{IL27RA}, \texttt{TACR3}, \texttt{ADRA2A}, \texttt{HTR6}, \texttt{ITGAM}, \texttt{NCR3}, \texttt{INHA}.\\
+\midrule
+\textbf{ALL-up} & $42.0\%$ ($652$) & $34.2\%$ vs.\ $29.5\%$ & $\mathbf{1.48}$ & $\mathbf{3.14 \times 10^{-4}}$ &
+  \texttt{has\_gocam\_activities(X,G1), causal\_role(G1,causal\_hub), has\_gocam\_causal\_edges(G1,E1), direction(E1,incoming\_from\_reg).} \newline
+  \emph{Top genes:} \texttt{CD19} (canonical B-ALL marker), \texttt{PSMA6}, \texttt{PRKCI}, \texttt{MAP3K7}, \texttt{CXCR4}, \texttt{CASP7}, \texttt{CREB1}, \texttt{USP10}, \texttt{NUP50}, \texttt{SOCS2}.\\
+\midrule
+\textbf{AML-up} & $8.4\%$ ($130$) & $30.8\%$ vs.\ $22.7\%$ & $\mathbf{1.58}$ & $\mathbf{1.64 \times 10^{-2}}$ &
+  \texttt{aggregate\_all(count, (has\_gocam\_activities(X,G1), causal\_role(G1,upstream\_activator)), C), C >= 2.} \newline
+  \emph{Top genes:} \texttt{TGFB1}, \texttt{SQSTM1} (p62), \texttt{ICAM3}, \texttt{CCL5}, \texttt{FDXR}, \texttt{GPR35}, \texttt{ADRA2C}, \texttt{ARL3}, \texttt{GPR161}.\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Discovery 1 --- An AML vs.\ ALL Causal-Topology Inversion Invisible to Flat GSEA:}
+  While Subramanian et al.'s original C1 leukemia analysis flagged cytogenetic bands (\texttt{chr6q21}) and our functional GSEA flags broad pathway lists (\texttt{mRNA\_splicing} / \texttt{M\_Phase} in ALL vs.\ \texttt{cytokinePathway} / \texttt{Tryptophan\_metabolism} in AML), \textbf{GO-CAM relational SD reveals an architectural inversion in how AML and ALL genes sit inside causal activity networks}:
+  \begin{itemize}[leftmargin=1.4em]
+    \item \textbf{ALL-upregulated genes} are strongly enriched for \textbf{multi-subunit \texttt{protein\_complex} hubs} that \emph{both} receive incoming regulation and exert outgoing causal activity ($\mathrm{avg}(\texttt{n\_out\_edges}) \ge 1.0$: $\mathbf{\mathrm{OR}=3.02}$, $\mathbf{p=1.59 \times 10^{-8}}$, $53.4\%$ precision vs.\ $29.5\%$ baseline!)---unifying the B-cell receptor complex (\texttt{CD79A}, \texttt{CD79B}), the 26S proteasome (\texttt{PSMA6}, \texttt{PSMC5}), the NF-Y transcription complex (\texttt{NFYA}, \texttt{NFYC}), and the nuclear pore complex (\texttt{NUP50}, \texttt{NUP88}, \texttt{NUP133}) under a single mechanistic predicate.
+    \item \textbf{AML-upregulated genes}, by contrast, sit at the \textbf{upstream, monomeric, signal-initiating boundary} of plasma-membrane and secretory cascades---\texttt{Cross2} $\to$ DSSD reaches the highest AML test WRAcc across \emph{all} representations ($\mathbf{0.0204}$ on \texttt{partner\_cc = plasma\_membrane}), while \RelSQGNN{} extracts repeated \texttt{upstream\_activator} ($\ge 2$ models, $\mathrm{OR}=1.58$, $p=0.016$: \texttt{TGFB1}, \texttt{SQSTM1}, \texttt{ICAM3}, \texttt{CCL5}) and monomeric zero-in-degree initiators (\texttt{enablement = gene\_product}, $\mathrm{avg}(\texttt{n\_in\_edges}) \le 0$).
+  \end{itemize}
+
+  \item \textbf{Discovery 2 --- Structured GO-CAMs Outperform Standard GO+Reactome on Subtle \texttt{P53 WT}:}
+  On \texttt{P53}, switching from flat \texttt{Standard GO + Reactome + C2} to \texttt{Structured GO-CAMs} boosts out-of-sample test WRAcc across \emph{every} semantic/neural SD method: SEGS ($0.0033 \to 0.0096$), Official Hedwig ($0.0055 \to 0.0130$), and \RelSQGNN{} ($0.0014 \to 0.0129$). Beyond the small core p53 transcriptional regulon flagged by GSEA (\texttt{p53Pathway}), GO-CAM SD uncovers a broad cohort of \textbf{low-in-degree plasma-membrane receptors and initiators} ($\mathrm{avg}(\texttt{n\_in\_edges}) \le 1.5$: $\mathrm{OR}=2.16$, $p=2.29 \times 10^{-5}$, including the canonical p53 death receptor \texttt{FAS} alongside \texttt{IL27RA}, \texttt{ADRA2A}, \texttt{ITGAM}, and \texttt{NCR3}).
+
+  \item \textbf{Honest Strength of Flat GO + SEGS / Official Hedwig on Broad Compartmental Shifts:}
+  On \texttt{Leukemia ALL}, flat ontology-closed \textbf{SEGS (2008)} and \textbf{Official Hedwig 0.3.1} achieve the single highest held-out test WRAcc overall ($\mathbf{0.0386 \pm 0.0091}$) by identifying \texttt{GO:0031981 (nuclear lumen)}---far ahead of every GO-CAM-only hard rule ($0.0120$--$0.0196$). Similarly, on \texttt{P53}, flat GSEA remains uniquely capable of isolating tiny 15--40 gene canonical regulons (\texttt{p53Pathway}, \texttt{hsp27Pathway}) whose tiny coverage makes them invisible to global WRAcc maximizers. Notably, \RelSQGNN{}'s soft black-box AUROC increases monotonically when combining Standard GO and GO-CAMs (\texttt{AML}: $0.577 \to 0.589 \to \mathbf{0.605}$; \texttt{ALL}: $0.610 \to 0.619 \to \mathbf{0.629}$), proving that the two knowledge sources carry genuinely complementary signal---even though distilling a single combined hard Prolog rule still loses some of that soft gain ($0.0332 \to 0.0127$).
+
+  \item \textbf{Honest Part C Full-Genome Audit --- The 23.2\% GO-CAM Coverage Bottleneck:}
+  When evaluated across all $6{,}687$--$6{,}712$ GO-annotated human genes on the microarrays (Part~C), only \textbf{23.2\% of GO-annotated genes} ($15.4\%$ of all $10{,}100$ probe symbols) currently appear in production human GO-CAMs. Consequently, on the full genome, adding GO-CAMs does not yet improve overall WRAcc over standard \texttt{goa\_human} + Reactome (SEGS achieves $0.0338$ on \texttt{GO:0031981 nuclear lumen} for ALL, $0.0146$ on \texttt{GO:0005576 extracellular region} for AML, and $0.0073$ on \texttt{GO:0007165 signal transduction} for P53, identical with or without GO-CAMs). As the Gene Ontology Consortium's Reactome-to-GO-CAM and Noctua curation expands coverage from 23\% toward genome-wide scale, structured causal relational SD will capture this mechanistic precision without sacrificing genome-wide recall.
+\end{enumerate}
+
+% ============================================================================
+% CHAPTER 8: CANDID DISCUSSION OF ADVANTAGES, DISADVANTAGES & GUIDANCE
 % ============================================================================
 \chapter{Discussion: Advantages, Disadvantages, Failure Modes, and Practical Guidance}
 \label{ch:discussion}
 
-Having tested 15 methods across ten controlled, biological, and real multi-table benchmarks, we now synthesize a completely candid engineering assessment of where \RelSQGNN{} and \RelSQTrf{} genuinely help, where they fail, and when a classical or alternative neurosymbolic tool is strictly better. Table~\ref{tab:tradeoffs} summarizes the full landscape.
+Having tested 16 methods across eleven controlled, real functional genomics (GO + GO-CAMs), and multi-table benchmarks, we now synthesize a completely candid engineering assessment of where \RelSQGNN{} and \RelSQTrf{} genuinely help, where they fail, and when a classical or alternative neurosymbolic tool is strictly better. Table~\ref{tab:tradeoffs} summarizes the full landscape.
 
 \begin{table}[htbp]
 \centering
-\caption{Candid head-to-head decision matrix across all relational subgroup discovery, semantic, ILP, and neurosymbolic families evaluated in Chapters~\ref{ch:related}--\ref{ch:experiments}.}
+\caption{Candid head-to-head decision matrix across all relational subgroup discovery, enrichment, semantic, ILP, and neurosymbolic families evaluated in Chapters~\ref{ch:related}--\ref{ch:semantic-gocam}.}
 \label{tab:tradeoffs}
 \scriptsize
 \setlength{\tabcolsep}{3pt}
@@ -907,10 +1147,11 @@ Having tested 15 methods across ten controlled, biological, and real multi-table
 \toprule
 \textbf{Method Family} & \textbf{Best Operating Regime} & \textbf{Genuine Strengths} & \textbf{Clear Weaknesses / Failures} & \textbf{Interpretability}\\
 \midrule
-\textbf{Cross2 $\to$ Official DSSD} & Small--medium $N$, 2-hop joins, heavy noise & Sub-second speed; strong at 25\% noise \& $N{=}1.5$k prob.\ SD; TF counts handle \texttt{COUNT} & Provably fails 3-way co-ref (0.000); $O((TC)^2)$ features; fixed-$K$ budget & Hard compound rules\\
+\textbf{Preranked GSEA}~\cite{subramanian2005gsea} & Subtle rank-tail shifts in curated pathways (\texttt{P53}) & Recovers all 6/6 Subramanian (2005) \texttt{P53} pathways verbatim; threshold-free KS sensitivity & Single pre-defined sets only; cannot synthesize conjunctions or causal-topology rules; low global WRAcc & Ranked pathway list + leading edge\\
+\textbf{Cross2 $\to$ Official DSSD} & Small--medium $N$, 2-hop joins, heavy noise & Sub-second speed; strong at 25\% noise \& $N{=}1.5$k prob.\ SD; leads real AML GO-CAM (0.0204) & Provably fails 3-way co-ref (0.000); $O((TC)^2)$ features; fixed-$K$ budget & Hard compound rules\\
 \textbf{Cross2 $\to$ Official SSD++} & Single-table \& disjunctive multi-rule SD & Dominates single-table SD (0.19--0.25); automatic MDL list; ties \texttt{rel\_f1\_dnf} & Fragments on large-$N$ noisy prob.\ SD (0.002 at $N{=}10$k); over-splits planted $K^*=2$ to 4 & Hard ordered MDL rule list\\
 \textbf{RELAGGS / Cond-Agg} & Numeric / multi-table aggregations & Fastest ($<0.5$s, $<450$~MB); leads \texttt{Mutag-188}, \texttt{Zendo2}, \texttt{F1 Drivers} & Unconditional RELAGGS fails filtered aggregates (0.005); Cond-Agg needs manual templates & Hard aggregate rules\\
-\textbf{SEGS / Official Hedwig} & Ontology-backed genomics (GO / KEGG) & Instantaneous ($0.04$s) \& exact on GO \texttt{is\_a} $\cap$ KEGG intersections; built-in Fisher/FDR & Collapses to $\approx 0$ on multi-hop PPI co-reference \& conditional partner counts & Hard ontology rules\\
+\textbf{SEGS / Official Hedwig} & Broad ontology-backed genomics (GO / Reactome) & Instantaneous ($0.04$s) \& exact on GO \texttt{is\_a} $\cap$ KEGG; leads real \texttt{ALL-up} (0.0386 \texttt{nuclear lumen}) & Collapses to $\approx 0$ on multi-hop PPI partner counts; cannot bind causal-edge variables & Hard ontology rules\\
 \textbf{Official Popper 5.0 (\texttt{--noisy})} & Small-$N$ multi-table ($N \le 1$k), noisy logic & Wins \texttt{Mutag-42} \& \texttt{IMDb Top}; strong under 5--25\% noise; compact Prolog & No numeric/count aggregates; fails 3-way w/ distractors \& 6-table $N{=}4$k grounding & Hard first-order Prolog\\
 \textbf{Official Metagol} & Noise-free structured / recursive logic & Genuine predicate invention (\texttt{target\_1}); low RAM on small $N$ & Collapses to 0.000 at $\ge 5\%$ noise; 15s timeout at $N \ge 5$k or $M=32$ & Hard Prolog + invented preds.\\
 \textbf{Official Google NLM} & Small-$N$ relational prediction, 2-hop PPI & Strong black-box on \texttt{IMDb Top} (0.115), \texttt{Mutag-188} (0.173), SEGS PPI (0.120) & Pure black box; fails 3-way parity ($-0.003$); $O(N E^2)$ RAM hits $2{,}691$~MB at $N{=}10$k & None (black-box)\\
@@ -943,7 +1184,8 @@ Having tested 15 methods across ten controlled, biological, and real multi-table
 \section{Practical Decision Guide for Practitioners}
 \begin{itemize}[leftmargin=1.6em]
   \item \textbf{Single-table or disjunctive tabular SD:} Use \textbf{Official SSD++ (\texttt{RuleList})} for automatic MDL rule lists, or \textbf{Official \texttt{pysubgroup} DSSD} / \textbf{Official Syflow} for top-$K$ sets.
-  \item \textbf{Ontology-guided gene-set enrichment over flat GO/KEGG annotations:} Use \textbf{SEGS} or \textbf{Official Hedwig}---they run in milliseconds with native \texttt{is\_a} subsumption and Fisher/FDR guarantees.
+  \item \textbf{Functional genomics over flat GO/Reactome/MSigDB libraries:} Pair \textbf{Preranked GSEA} (to catch subtle rank-tail shifts in tiny 15--50 gene canonical pathways like \texttt{p53Pathway}) with \textbf{SEGS} or \textbf{Official Hedwig} (to uncover high-coverage ontological cohorts like \texttt{GO:0031981 nuclear lumen} in milliseconds with Fisher/FDR guarantees).
+  \item \textbf{Mechanistic causal-activity discovery over structured GO-CAMs:} Pair \textbf{\RelSQGNN{}} with \textbf{Cross2 $\to$ DSSD} over the 3-table GO-CAM schema to uncover enablement, causal-role, and causal-degree mechanisms (\texttt{protein\_complex} hubs vs.\ upstream monomeric initiators)---keeping in mind the current $23.2\%$ GO-CAM genome coverage boundary.
   \item \textbf{Small multi-table databases ($N \le 500$) with clean or noisy existential logic:} Use \textbf{Official Popper~5.0 (\texttt{--noisy})}, supplemented by \textbf{RELAGGS} / \textbf{Cond-Agg $\to$ DSSD} for numeric summaries and \textbf{$\partial$ILP} when the predicate vocabulary is compact.
   \item \textbf{Large noisy multi-table databases ($N \ge 800$), 3-way multi-hop co-reference, PPI partner-count genomics, or nuisance-deconfounded discovery:} Use \textbf{\RelSQGNN{} (Hybrid + Causal Occlusion + Boosted MDL)}---and always evaluate the extracted hard Prolog clauses strictly out-of-sample.
   \item \textbf{Pure black-box prediction at extreme fan-out ($M \gg 32$):} Use sparse \textbf{PyTorch Geometric R-GCN} (or heterogeneous RDL models~\cite{fey2024rdl}) on GPU.

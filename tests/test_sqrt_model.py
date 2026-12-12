@@ -562,3 +562,31 @@ def test_segs_genomics_and_hedwig_smoke() -> None:
     ds_ppi = generate_segs_ppi_relational_benchmark(n_genes=180, seed=22)
     assert "ppi_partners" in ds_ppi.tables
     assert ds_ppi.tables["genes"]["y"].mean() > 0.05
+
+
+def test_gsea_and_gene_set_segs_baseline() -> None:
+    """Verify exact weighted-KS GSEA (Subramanian 2005) and gene-set SEGS."""
+    from sqrt_sd.baselines.gsea_baseline import compute_weighted_ks_es, run_preranked_gsea
+    from sqrt_sd.baselines.segs_hedwig import run_segs_on_gene_sets
+
+    genes = [f"G{i}" for i in range(200)]
+    scores = np.linspace(3.0, -3.0, 200)
+    y = np.zeros(200, dtype=np.int64)
+    y[:40] = 1
+    gene_sets = {
+        "TRUE_PATHWAY": set(genes[:25]),
+        "NOISE_PATHWAY": set(genes[60:100]),
+        "COFACTOR_SET": set(genes[:35] + genes[100:120]),
+    }
+
+    es_true, _ = compute_weighted_ks_es(scores, np.array([g in gene_sets["TRUE_PATHWAY"] for g in genes]))
+    assert es_true > 0.85
+
+    res = run_preranked_gsea(genes, scores, gene_sets, min_size=10, max_size=100, n_perm=100, seed=7)
+    assert res["results"][0]["term"] == "TRUE_PATHWAY"
+    assert res["results"][0]["nes"] > 1.5
+
+    tr = np.arange(0, 200, 2)
+    te = np.arange(1, 200, 2)
+    segs_res = run_segs_on_gene_sets(genes, y, gene_sets, tr, te, max_conjuncts=2, min_support=8)
+    assert segs_res["top1_test_wracc"] > 0.08
