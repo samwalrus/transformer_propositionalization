@@ -467,3 +467,154 @@ def generate_coref_3way_benchmark(
     dataset = RelationalDataset(schema=schema, tables=tables)
     dataset.validate()
     return dataset
+
+
+def generate_4way_coreference_benchmark(
+    n_entities: int = 1200,
+    prevalence: float = 0.25,
+    n_distractor_attrs: int = 2,
+    label_noise: float = 0.0,
+    seed: int = 42,
+) -> RelationalDataset:
+    """Shortcut-free 4-way relational co-reference benchmark (4-table parity, k=3).
+
+    Tables: target -> relatives -> workplaces -> projects -> grants.
+    Target subgroup S*:
+      exists r, w, p, g:
+        relatives.role(r)=mother AND workplaces.dept(w)=oncology
+        AND projects.domain(p)=genomics AND grants.status(g)=funded.
+
+    Every positive entity gets all 8 even-parity 4-bit chains (sum b_j == 0 mod 2),
+    which contains (1,1,1,1); every negative entity gets all 8 odd-parity 4-bit chains
+    (sum b_j == 1 mod 2), which omits (1,1,1,1).
+    Because even and odd parity subsets of {0,1}^4 have IDENTICAL marginal multisets
+    over every 1-subset, 2-subset, and 3-subset of tables:
+      - Atomic Wordification (n=1): 0.000 WRAcc
+      - Cross-table Wordification (n=2): 0.000 WRAcc
+      - Cross-table Wordification (n=3): 0.000 WRAcc!
+      - Only 4-way relational composition (or O((4C)^4) Cross4) can separate S*.
+    """
+    rng = np.random.default_rng(seed)
+    n_pos = int(round(n_entities * prevalence))
+    is_subgroup = np.zeros(n_entities, dtype=bool)
+    is_subgroup[:n_pos] = True
+    rng.shuffle(is_subgroup)
+
+    y = is_subgroup.astype(np.int64).copy()
+    if label_noise > 0.0:
+        flip = rng.random(n_entities) < label_noise
+        y[flip] = 1 - y[flip]
+
+    target_df = pd.DataFrame(
+        {
+            "target_id": np.arange(n_entities, dtype=np.int64),
+            "y": y,
+            "is_subgroup": is_subgroup.astype(np.int64),
+        }
+    )
+
+    even_4 = [
+        (1, 1, 1, 1),
+        (1, 1, 0, 0),
+        (1, 0, 1, 0),
+        (1, 0, 0, 1),
+        (0, 1, 1, 0),
+        (0, 1, 0, 1),
+        (0, 0, 1, 1),
+        (0, 0, 0, 0),
+    ]
+    odd_4 = [
+        (1, 1, 1, 0),
+        (1, 1, 0, 1),
+        (1, 0, 1, 1),
+        (0, 1, 1, 1),
+        (1, 0, 0, 0),
+        (0, 1, 0, 0),
+        (0, 0, 1, 0),
+        (0, 0, 0, 1),
+    ]
+    grants_bg = ["pending", "closed", "draft"]
+
+    rel_rows: List[Dict[str, object]] = []
+    work_rows: List[Dict[str, object]] = []
+    proj_rows: List[Dict[str, object]] = []
+    grant_rows: List[Dict[str, object]] = []
+    rid = wid = pid = gid = 0
+
+    # Add common_7 = even_4[1:] to BOTH positives and negatives so that:
+    #  1. Every 1-way, 2-way, and 3-way cross-table marginal remains 100% IDENTICAL (W1=Cross2=Cross3=0.000!).
+    #  2. Every non-target even-parity chain appears in negatives too, making (1,1,1,1)
+    #     = (mother, oncology, genomics, funded) the UNIQUE existential positive witness!
+    common_7 = even_4[1:]
+
+    for tid in range(n_entities):
+        bits_list = common_7 + (even_4 if bool(is_subgroup[tid]) else odd_4)
+        perm = rng.permutation(len(bits_list))
+        for idx in perm:
+            b0, b1, b2, b3 = bits_list[int(idx)]
+            role = "mother" if b0 else str(rng.choice(_ROLES_BG))
+            dept = "oncology" if b1 else str(rng.choice(_DEPTS_BG))
+            dom = "genomics" if b2 else str(rng.choice(_DOMAINS_BG))
+            st = "funded" if b3 else str(rng.choice(grants_bg))
+            rel_rows.append({"rel_id": rid, "target_id": tid, "role": role})
+            work_rows.append({"work_id": wid, "rel_id": rid, "dept": dept})
+            proj_rows.append({"proj_id": pid, "work_id": wid, "domain": dom})
+            grant_rows.append({"grant_id": gid, "proj_id": pid, "status": st})
+            rid += 1
+            wid += 1
+            pid += 1
+            gid += 1
+
+    rel_dcols = _add_distractor_columns(rel_rows, n_distractor_attrs, "rel", rng)
+    work_dcols = _add_distractor_columns(work_rows, n_distractor_attrs, "work", rng)
+    proj_dcols = _add_distractor_columns(proj_rows, n_distractor_attrs, "proj", rng)
+    grant_dcols = _add_distractor_columns(grant_rows, n_distractor_attrs, "grt", rng)
+
+    tables: Dict[str, pd.DataFrame] = {
+        "target": target_df,
+        "relatives": pd.DataFrame(rel_rows),
+        "workplaces": pd.DataFrame(work_rows),
+        "projects": pd.DataFrame(proj_rows),
+        "grants": pd.DataFrame(grant_rows),
+    }
+    table_specs: Dict[str, TableSpec] = {
+        "target": TableSpec(name="target", primary_key="target_id", feature_columns=[]),
+        "relatives": TableSpec(name="relatives", primary_key="rel_id", feature_columns=["role"] + rel_dcols),
+        "workplaces": TableSpec(name="workplaces", primary_key="work_id", feature_columns=["dept"] + work_dcols),
+        "projects": TableSpec(name="projects", primary_key="proj_id", feature_columns=["domain"] + proj_dcols),
+        "grants": TableSpec(name="grants", primary_key="grant_id", feature_columns=["status"] + grant_dcols),
+    }
+    fks = [
+        ForeignKey(child_table="relatives", child_col="target_id", parent_table="target", parent_col="target_id", relation_name="has_relative"),
+        ForeignKey(child_table="workplaces", child_col="rel_id", parent_table="relatives", parent_col="rel_id", relation_name="works_at"),
+        ForeignKey(child_table="projects", child_col="work_id", parent_table="workplaces", parent_col="work_id", relation_name="runs_project"),
+        ForeignKey(child_table="grants", child_col="proj_id", parent_table="projects", parent_col="proj_id", relation_name="has_grant"),
+    ]
+    gt_witems = [
+        format_atomic_witem("relatives", "role", "mother"),
+        format_atomic_witem("workplaces", "dept", "oncology"),
+        format_atomic_witem("projects", "domain", "genomics"),
+        format_atomic_witem("grants", "status", "funded"),
+    ]
+    schema = DatasetSchema(
+        name="coref_4way",
+        task_type="classification",
+        target_table="target",
+        target_column="y",
+        subgroup_column="is_subgroup",
+        tables=table_specs,
+        foreign_keys=fks,
+        ground_truth={
+            "benchmark": "coref_4way",
+            "depth": 4,
+            "prevalence": prevalence,
+            "n_distractor_attrs": n_distractor_attrs,
+            "label_noise": label_noise,
+            "seed": seed,
+            "rule": "exists r, w, p, g: relatives.role(r)=mother AND workplaces.dept(w)=oncology AND projects.domain(p)=genomics AND grants.status(g)=funded",
+            "true_witems": gt_witems,
+        },
+    )
+    dataset = RelationalDataset(schema=schema, tables=tables)
+    dataset.validate()
+    return dataset

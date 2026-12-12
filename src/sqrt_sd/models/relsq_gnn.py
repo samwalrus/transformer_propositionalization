@@ -52,6 +52,9 @@ class RelSQGNNConfig:
     num_subgroups: int = 1
     dropout: float = 0.1
     pooling_agg: str = "hybrid"  # "existential" or "hybrid"
+    aggr: str = "add"  # "add" (sum) or "mean" (PyG RGCNConv default)
+    readout: str = "max_attn"  # "max_attn" | "max" | "attn" | "mean"
+    use_row_hub: bool = False  # True -> O(MC) virtual row-hub star graph instead of O(MC^2) cliques
     num_bases: Optional[int] = None
 
 
@@ -63,7 +66,8 @@ class SparseGraphBatch:
     edge_index: torch.Tensor     # (2, N_edges)
     edge_type: torch.Tensor      # (N_edges,) in {0, 1, 2, 3}
     batch: torch.Tensor          # (N_nodes,) entity index 0..B-1
-    pos_in_seq: torch.Tensor     # (N_nodes,) original position 0..max_len-1
+    pos_in_seq: torch.Tensor     # (N_nodes,) original position 0..max_len-1 (-1 for virtual hub nodes)
+    is_real_token: torch.Tensor  # (N_nodes,) bool mask (False for virtual hub nodes)
     num_graphs: int
     max_seq_len: int
 
@@ -71,8 +75,17 @@ class SparseGraphBatch:
 def build_sparse_entity_graphs(
     serialized: SerializedDataset,
     indices: Sequence[int],
+    use_row_hub: bool = False,
 ) -> List[Dict[str, np.ndarray]]:
-    """Pre-extract sparse edge lists per entity (done once per dataset, O(|E|) storage)."""
+    """Pre-extract sparse edge lists per entity (done once per dataset).
+
+    When `use_row_hub=False`, uses pairwise SAME_ENTITY cliques (O(M C^2) edges).
+    When `use_row_hub=True`, inserts one lightweight virtual row-hub node per database tuple:
+      - Each token connects ONLY to its tuple's hub node (2C edges instead of C(C-1))
+      - Each foreign-key link connects parent_hub <-> child_hub (2 edges instead of C1*C2)
+    reducing edge count from O(M C^2) to O(M C) while preserving exact co-reference binding!
+    """
+    hub_tok_id = len(serialized.vocab)  # Dedicated embedding slot for virtual row-hub nodes
     graphs: List[Dict[str, np.ndarray]] = []
     for idx in indices:
         L = int(serialized.lengths[idx])
@@ -82,23 +95,95 @@ def build_sparse_entity_graphs(
         tbl = np.clip(serialized.table_ids[idx, :L], 0, None).astype(np.int64, copy=True)
         cst = serialized.token_costs[idx, :L].astype(np.float32, copy=True)
         rel = serialized.edge_matrix[idx, :L, :L]
-        # Exact schema-valid edges: SELF=1, SAME_ENTITY=2, FK_P2C=3, FK_C2P=4
-        src, dst = np.where((rel >= 1) & (rel <= 4))
-        if len(src) == 0:
-            src = np.arange(L, dtype=np.int64)
-            dst = np.arange(L, dtype=np.int64)
-            et = np.zeros(L, dtype=np.int64)
-        else:
-            et = (rel[src, dst] - 1).astype(np.int64)
+
+        if not use_row_hub:
+            src, dst = np.where((rel >= 1) & (rel <= 4))
+            if len(src) == 0:
+                src = np.arange(L, dtype=np.int64)
+                dst = np.arange(L, dtype=np.int64)
+                et = np.zeros(L, dtype=np.int64)
+            else:
+                et = (rel[src, dst] - 1).astype(np.int64)
+            graphs.append(
+                {
+                    "token_ids": tok,
+                    "table_ids": tbl,
+                    "token_costs": cst,
+                    "src": src.astype(np.int64),
+                    "dst": dst.astype(np.int64),
+                    "edge_type": et,
+                    "pos_in_seq": np.arange(L, dtype=np.int64),
+                    "is_real": np.ones(L, dtype=bool),
+                    "length": L,
+                    "num_nodes": L,
+                }
+            )
+            continue
+
+        # Row-hub star construction: O(MC) edges!
+        eids = serialized.entity_ids[idx, :L]
+        uniq_eids: Dict[int, int] = {}
+        hub_tbls: List[int] = []
+        rep_pos: Dict[int, int] = {}
+        for p in range(L):
+            eid = int(eids[p])
+            if eid not in uniq_eids:
+                uniq_eids[eid] = L + len(uniq_eids)
+                hub_tbls.append(int(tbl[p]))
+                rep_pos[eid] = p
+
+        n_hubs = len(uniq_eids)
+        n_nodes = L + n_hubs
+        all_tok = np.concatenate([tok, np.full(n_hubs, hub_tok_id, dtype=np.int64)])
+        all_tbl = np.concatenate([tbl, np.asarray(hub_tbls, dtype=np.int64)])
+        all_cst = np.concatenate([cst, np.zeros(n_hubs, dtype=np.float32)])
+        pos_arr = np.concatenate([np.arange(L, dtype=np.int64), np.full(n_hubs, -1, dtype=np.int64)])
+        real_arr = np.concatenate([np.ones(L, dtype=bool), np.zeros(n_hubs, dtype=bool)])
+
+        s_list: List[int] = []
+        d_list: List[int] = []
+        t_list: List[int] = []
+        # Self-loops on all nodes (edge_type=0)
+        for u in range(n_nodes):
+            s_list.append(u)
+            d_list.append(u)
+            t_list.append(0)
+        # Bidirectional token <-> tuple hub edges (edge_type=1, SAME_ENTITY)
+        for p in range(L):
+            h_node = uniq_eids[int(eids[p])]
+            s_list.extend((p, h_node))
+            d_list.extend((h_node, p))
+            t_list.extend((1, 1))
+        # Hub-to-hub FK edges (edge_type=2 for P2C, 3 for C2P)
+        eid_items = list(uniq_eids.items())
+        for i_e in range(len(eid_items)):
+            eid_a, hub_a = eid_items[i_e]
+            pa = rep_pos[eid_a]
+            for j_e in range(i_e + 1, len(eid_items)):
+                eid_b, hub_b = eid_items[j_e]
+                pb = rep_pos[eid_b]
+                r_ab = int(rel[pa, pb])
+                if r_ab in (3, 4):
+                    s_list.append(hub_a)
+                    d_list.append(hub_b)
+                    t_list.append(r_ab - 1)
+                    r_ba = int(rel[pb, pa])
+                    s_list.append(hub_b)
+                    d_list.append(hub_a)
+                    t_list.append((r_ba - 1) if r_ba in (3, 4) else (5 - r_ab))
+
         graphs.append(
             {
-                "token_ids": tok,
-                "table_ids": tbl,
-                "token_costs": cst,
-                "src": src.astype(np.int64),
-                "dst": dst.astype(np.int64),
-                "edge_type": et,
+                "token_ids": all_tok,
+                "table_ids": all_tbl,
+                "token_costs": all_cst,
+                "src": np.asarray(s_list, dtype=np.int64),
+                "dst": np.asarray(d_list, dtype=np.int64),
+                "edge_type": np.asarray(t_list, dtype=np.int64),
+                "pos_in_seq": pos_arr,
+                "is_real": real_arr,
                 "length": L,
+                "num_nodes": n_nodes,
             }
         )
     return graphs
@@ -109,22 +194,24 @@ def collate_sparse_graphs(
     device: torch.device = torch.device("cpu"),
 ) -> SparseGraphBatch:
     """Pack a mini-batch of sparse entity graphs into a single PyG disjoint union (O(|E|))."""
-    toks, tbls, csts, batches, poss = [], [], [], [], []
+    toks, tbls, csts, batches, poss, reals = [], [], [], [], [], []
     srcs, dsts, ets = [], [], []
     offset = 0
     max_len = 1
     for b_i, g in enumerate(graphs):
         L = int(g["length"])
+        N_n = int(g.get("num_nodes", L))
         max_len = max(max_len, L)
         toks.append(g["token_ids"])
         tbls.append(g["table_ids"])
         csts.append(g["token_costs"])
-        batches.append(np.full(L, b_i, dtype=np.int64))
-        poss.append(np.arange(L, dtype=np.int64))
+        batches.append(np.full(N_n, b_i, dtype=np.int64))
+        poss.append(g.get("pos_in_seq", np.arange(N_n, dtype=np.int64)))
+        reals.append(g.get("is_real", np.ones(N_n, dtype=bool)))
         srcs.append(g["src"] + offset)
         dsts.append(g["dst"] + offset)
         ets.append(g["edge_type"])
-        offset += L
+        offset += N_n
 
     edge_index = np.stack([np.concatenate(srcs), np.concatenate(dsts)], axis=0)
     return SparseGraphBatch(
@@ -135,19 +222,21 @@ def collate_sparse_graphs(
         edge_type=torch.as_tensor(np.concatenate(ets), dtype=torch.long, device=device),
         batch=torch.as_tensor(np.concatenate(batches), dtype=torch.long, device=device),
         pos_in_seq=torch.as_tensor(np.concatenate(poss), dtype=torch.long, device=device),
+        is_real_token=torch.as_tensor(np.concatenate(reals), dtype=torch.bool, device=device),
         num_graphs=len(graphs),
         max_seq_len=max_len,
     )
 
 
 class GatedRGCNBlock(nn.Module):
-    """Fast sparse O(|E|) sum-aggregating RGCNConv block with residual skip connection."""
+    """Sparse O(|E|) RGCNConv block with explicit aggregation ('add' or 'mean') and residual skip."""
 
     def __init__(
         self,
         d_model: int,
         num_relations: int = 4,
         dropout: float = 0.1,
+        aggr: str = "add",
         num_bases: Optional[int] = None,
     ) -> None:
         super().__init__()
@@ -156,6 +245,7 @@ class GatedRGCNBlock(nn.Module):
             out_channels=d_model,
             num_relations=num_relations,
             num_bases=num_bases,
+            aggr=aggr,
         )
         self.drop = nn.Dropout(dropout)
 
@@ -169,17 +259,14 @@ class GatedRGCNBlock(nn.Module):
 
 
 class RelSQGNNModel(nn.Module):
-    """Sparse O(|E|) RelSQ-GNN model combining:
-      - Residual PyG RGCNConv message passing (escapes 3-way parity saddles; O(|E|) memory),
-      - Existential max-pooling + subgroup-query attention (for soft cost sparsity),
-      - Optional hybrid gated COUNT / MEAN / SUM pooling for conditional aggregates,
-      - Gradient-guided witness attribution for deterministic hard Prolog rule extraction.
-    """
+    """Sparse O(|E|) RelSQ-GNN model with configurable RGCNConv aggregation ('add' vs 'mean'),
+    configurable readout ('max_attn', 'max', 'attn', 'mean'), and optional virtual row-hub nodes."""
 
     def __init__(self, cfg: RelSQGNNConfig) -> None:
         super().__init__()
         self.cfg = cfg
-        self.token_emb = nn.Embedding(cfg.vocab_size, cfg.d_model, padding_idx=0)
+        # +1 extra token slot for optional virtual row-hub nodes
+        self.token_emb = nn.Embedding(cfg.vocab_size + 1, cfg.d_model, padding_idx=0)
         self.table_emb = nn.Embedding(max(1, cfg.num_tables), cfg.d_model)
 
         self.blocks = nn.ModuleList(
@@ -188,6 +275,7 @@ class RelSQGNNModel(nn.Module):
                     d_model=cfg.d_model,
                     num_relations=cfg.num_relations,
                     dropout=cfg.dropout,
+                    aggr=cfg.aggr,
                     num_bases=cfg.num_bases,
                 )
                 for _ in range(cfg.n_layers)
@@ -199,33 +287,28 @@ class RelSQGNNModel(nn.Module):
         self.k_proj = nn.Linear(cfg.d_model, cfg.d_model)
         self.v_proj = nn.Linear(cfg.d_model, cfg.d_model)
 
+        if cfg.readout == "max_attn":
+            base_dim = 3 * cfg.d_model
+        else:
+            base_dim = cfg.d_model
+
         if cfg.pooling_agg == "hybrid":
-            # Learnable token gate per slot for conditional COUNT & AVG/SUM channels
             self.agg_gate = nn.Linear(cfg.d_model, cfg.num_subgroups)
-            # Combine [z_max (d), z_mean (d), z_ex (d), log_count (1)]
-            self.slot_heads = nn.ModuleList(
-                [
-                    nn.Sequential(
-                        nn.Linear(3 * cfg.d_model + 1, cfg.d_model),
-                        nn.ReLU(),
-                        nn.Linear(cfg.d_model, 1),
-                    )
-                    for _ in range(cfg.num_subgroups)
-                ]
-            )
+            head_in = base_dim + 1
         else:
             self.agg_gate = None
-            # Existential: combine [z_max (d), z_mean (d), z_ex (d)]
-            self.slot_heads = nn.ModuleList(
-                [
-                    nn.Sequential(
-                        nn.Linear(3 * cfg.d_model, cfg.d_model),
-                        nn.ReLU(),
-                        nn.Linear(cfg.d_model, 1),
-                    )
-                    for _ in range(cfg.num_subgroups)
-                ]
-            )
+            head_in = base_dim
+
+        self.slot_heads = nn.ModuleList(
+            [
+                nn.Sequential(
+                    nn.Linear(head_in, cfg.d_model),
+                    nn.ReLU(),
+                    nn.Linear(cfg.d_model, 1),
+                )
+                for _ in range(cfg.num_subgroups)
+            ]
+        )
 
     def forward_from_h0(
         self,
@@ -238,35 +321,50 @@ class RelSQGNNModel(nn.Module):
         for blk in self.blocks:
             h = blk(h, batch_data.edge_index, batch_data.edge_type)
 
+        # Pool over ALL nodes (including virtual row-hubs where multi-hop joins converge!)
+        # while keeping query attention & token-cost regularization strictly on real tokens.
         z_max = global_max_pool(h, batch_data.batch, size=B)
         z_mean = global_mean_pool(h, batch_data.batch, size=B)
-        keys = self.k_proj(h)
-        vals = self.v_proj(h)
+        real_mask = batch_data.is_real_token
+        h_real = h[real_mask]
+        b_real = batch_data.batch[real_mask]
+        c_real = batch_data.token_costs[real_mask]
+        keys = self.k_proj(h_real)
+        vals = self.v_proj(h_real)
         scale = float(self.cfg.d_model) ** -0.5
 
         logits_list = []
         alphas = []
         cost_losses = []
-        gates_all = torch.sigmoid(self.agg_gate(h)) if self.agg_gate is not None else None
+        gates_all = torch.sigmoid(self.agg_gate(h_real)) if self.agg_gate is not None else None
 
         for k in range(K):
             scores_k = (keys @ self.queries[k]) * scale
-            alpha_k = pyg_softmax(scores_k, batch_data.batch, num_nodes=B)
+            alpha_k = pyg_softmax(scores_k, b_real, num_nodes=B)
             z_ex = torch.zeros((B, self.cfg.d_model), dtype=h.dtype, device=h.device)
-            z_ex.index_add_(0, batch_data.batch, alpha_k.unsqueeze(-1) * vals)
+            z_ex.index_add_(0, b_real, alpha_k.unsqueeze(-1) * vals)
 
             cost_k = torch.zeros(B, dtype=h.dtype, device=h.device)
-            cost_k.index_add_(0, batch_data.batch, alpha_k * batch_data.token_costs)
+            cost_k.index_add_(0, b_real, alpha_k * c_real)
             cost_losses.append(cost_k.mean())
+
+            if self.cfg.readout == "max":
+                base_feat = z_max
+            elif self.cfg.readout == "attn":
+                base_feat = z_ex
+            elif self.cfg.readout == "mean":
+                base_feat = z_mean
+            else:
+                base_feat = torch.cat([z_max, z_mean, z_ex], dim=-1)
 
             if gates_all is not None:
                 g_k = gates_all[:, k]
                 cnt_k = torch.zeros(B, dtype=h.dtype, device=h.device)
-                cnt_k.index_add_(0, batch_data.batch, g_k)
+                cnt_k.index_add_(0, b_real, g_k)
                 log_cnt = torch.log1p(cnt_k).unsqueeze(-1)
-                feat_k = torch.cat([z_max, z_mean, z_ex, log_cnt], dim=-1)
+                feat_k = torch.cat([base_feat, log_cnt], dim=-1)
             else:
-                feat_k = torch.cat([z_max, z_mean, z_ex], dim=-1)
+                feat_k = base_feat
 
             logits_list.append(self.slot_heads[k](feat_k).squeeze(-1))
             alphas.append(alpha_k)
@@ -291,11 +389,14 @@ class RelSQGNNModel(nn.Module):
         if return_node_scores:
             B = batch_data.num_graphs
             K = self.cfg.num_subgroups
+            real_mask = batch_data.is_real_token
+            b_real = batch_data.batch[real_mask]
+            pos_real = batch_data.pos_in_seq[real_mask]
             dense_imp = torch.zeros(
                 (B, K, batch_data.max_seq_len), dtype=h0.dtype, device=h0.device
             )
             for k in range(K):
-                dense_imp[batch_data.batch, k, batch_data.pos_in_seq] = alphas[k]
+                dense_imp[b_real, k, pos_real] = alphas[k]
             out["rollout_attn"] = dense_imp
         return out
 
@@ -333,18 +434,20 @@ def predict_relsq_gnn(
             mems[s:e] = memberships.detach().cpu().numpy()
             lgs[s:e] = logits.detach().cpu().numpy()
             B = bg.num_graphs
+            real_mask = bg.is_real_token
+            b_real = bg.batch[real_mask]
+            pos_real = bg.pos_in_seq[real_mask]
             dense_imp = torch.zeros((B, K, bg.max_seq_len), dtype=h0.dtype, device=h0.device)
             for k in range(K):
                 grad_h0 = torch.autograd.grad(
                     logits[:, k].sum(), h0, retain_graph=(k < K - 1), create_graph=False
                 )[0]
-                # L2 input-gradient saliency per node, normalized per graph
-                sal = torch.norm(grad_h0 * h0.detach(), dim=-1)
+                sal = torch.norm((grad_h0 * h0.detach())[real_mask], dim=-1)
                 sal_sum = torch.zeros(B, dtype=h0.dtype, device=h0.device)
-                sal_sum.index_add_(0, bg.batch, sal)
-                sal_norm = sal / (sal_sum[bg.batch] + 1e-8)
+                sal_sum.index_add_(0, b_real, sal)
+                sal_norm = sal / (sal_sum[b_real] + 1e-8)
                 imp = 0.8 * sal_norm + 0.2 * alphas[k].detach()
-                dense_imp[bg.batch, k, bg.pos_in_seq] = imp
+                dense_imp[b_real, k, pos_real] = imp
             if rollout is not None:
                 r = dense_imp.cpu().numpy()
                 rollout[s:e, :, : r.shape[2]] = r
@@ -365,6 +468,12 @@ def train_relsq_gnn_single_slot(
     d_model: int = 64,
     n_layers: int = 2,
     pooling_agg: str = "hybrid",
+    aggr: str = "add",
+    readout: str = "max_attn",
+    use_row_hub: bool = False,
+    attribution_mode: str = "occlusion",  # "occlusion" | "gradnorm" | "untrained_occlusion" | "univariate"
+    use_val_pruning: bool = True,
+    abstain_on_nonpositive_val: bool = True,
     epochs: int = 50,
     batch_size: int = 64,
     lr: float = 3e-3,
@@ -386,7 +495,9 @@ def train_relsq_gnn_single_slot(
     device = torch.device(device_str)
 
     if precomputed_graphs is None:
-        all_graphs = build_sparse_entity_graphs(serialized, range(len(serialized.y)))
+        all_graphs = build_sparse_entity_graphs(
+            serialized, range(len(serialized.y)), use_row_hub=use_row_hub
+        )
     else:
         all_graphs = precomputed_graphs
 
@@ -398,6 +509,78 @@ def train_relsq_gnn_single_slot(
     y_tr = serialized.y[train_idx].astype(np.float32)
     y_va = serialized.y[val_idx].astype(np.float32)
     y_te = serialized.y[test_idx].astype(np.float32)
+
+    # Pure univariate extractor-only baseline (zero neural training — directly isolates network value!)
+    if attribution_mode == "univariate":
+        toks_tr = serialized.token_ids[train_idx]
+        mask_tr = serialized.attention_mask[train_idx]
+        y_bar_u = float(y_tr.mean())
+        vsize = len(serialized.vocab)
+        tok_wracc = np.zeros(vsize, dtype=np.float32)
+        for tid in range(1, vsize):
+            pres = np.any(toks_tr == tid, axis=1).astype(np.float32)
+            tok_wracc[tid] = max(0.0, float(np.mean(pres * (y_tr - y_bar_u))))
+        roll_u = np.zeros((len(train_idx), 1, max_seq), dtype=np.float32)
+        for i_r in range(len(train_idx)):
+            L_i = int(serialized.lengths[train_idx[i_r]])
+            if L_i <= 0:
+                continue
+            sc = tok_wracc[toks_tr[i_r, :L_i]]
+            s_sum = float(sc.sum())
+            if s_sum > 1e-8:
+                roll_u[i_r, 0, :L_i] = sc / s_sum
+            else:
+                roll_u[i_r, 0, :L_i] = 1.0 / L_i
+        tr_out_u = {"memberships": y_tr[:, None].astype(np.float32), "rollout_attn": roll_u}
+        te_out_u = {
+            "memberships": np.full((len(test_idx), 1), y_bar_u, dtype=np.float32),
+            "rollout_attn": np.zeros((len(test_idx), 1, max_seq), dtype=np.float32),
+        }
+        ex_rules = extract_subgroup_rules(
+            vocab=serialized.vocab,
+            token_ids=toks_tr,
+            attention_mask=mask_tr,
+            memberships=tr_out_u["memberships"],
+            rollout_attn=roll_u,
+            edge_matrix=serialized.edge_matrix[train_idx],
+            entity_ids=serialized.entity_ids[train_idx],
+            y_train=y_tr,
+            max_conjuncts=5,
+        )
+        base_rule = ex_rules[0] if ex_rules else None
+        hard = extract_and_evaluate_hard_rule(
+            dataset=dataset,
+            serialized=serialized,
+            train_idx=train_idx,
+            test_idx=test_idx,
+            tr_out=tr_out_u,
+            te_out=te_out_u,
+            base_rule=base_rule,
+            slot=0,
+            head_name=head_name,
+            allow_aggregates=(pooling_agg == "hybrid"),
+            top_k_witems=12,
+            val_idx=val_idx if use_val_pruning else None,
+            abstain_on_nonpositive_val=abstain_on_nonpositive_val,
+        )
+        tr_hard_mask = _evaluate_hard_rule_on_indices(dataset, serialized, hard, base_rule, train_idx)
+        return {
+            "time_sec": round(time.perf_counter() - t0, 3),
+            "num_params": 0,
+            "soft_test_wracc": 0.0,
+            "soft_test_auroc": 0.5,
+            "hard_test_wracc": float(hard.test_wracc),
+            "hard_test_coverage": float(hard.test_coverage),
+            "soft_hard_fidelity": 0.0,
+            "rule_type": hard.rule_type,
+            "rule_len": int(hard.rule_len),
+            "prolog": hard.prolog,
+            "witems": list(hard.witems),
+            "test_mask": hard.test_mask,
+            "train_mask": tr_hard_mask,
+            "base_clause": base_rule.clause if base_rule is not None else None,
+            "hard_rule": hard,
+        }
 
     # Optional nuisance residualization for cross-cutting scientific characterization
     y_resid_tr = None
@@ -417,6 +600,9 @@ def train_relsq_gnn_single_slot(
         num_subgroups=1,
         dropout=dropout,
         pooling_agg=pooling_agg,
+        aggr=aggr,
+        readout=readout,
+        use_row_hub=use_row_hub,
     )
     model = RelSQGNNModel(cfg).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
@@ -426,16 +612,15 @@ def train_relsq_gnn_single_slot(
         if sample_weights is None
         else sample_weights[train_idx].astype(np.float32)
     )
-    # Effective prior-balanced negative weight (Proposition 3)
     w_sum = float(sw_tr.sum()) + 1e-8
     y_bar = float(np.clip((sw_tr * y_tr).sum() / w_sum, 0.02, 0.98))
-    neg_w = y_bar / max(1.0 - y_bar, 1e-6)
 
     rng = np.random.default_rng(seed)
     best_val_score = -1e9
     best_state = copy.deepcopy(model.state_dict())
 
-    for ep in range(epochs):
+    n_train_epochs = 0 if attribution_mode == "untrained_occlusion" else epochs
+    for ep in range(n_train_epochs):
         model.train()
         perm = rng.permutation(len(train_idx))
         for s in range(0, len(train_idx), batch_size):
@@ -457,7 +642,6 @@ def train_relsq_gnn_single_slot(
                     mem[:, None], rb, zb, orth_weight=nuisance_orth_weight, logits=lgs[:, None]
                 )
             else:
-                # Prior-balanced BCE (Proposition 3 — aligns threshold strictly to y_bar)
                 per_ex_w = wb * torch.where(yb > 0.5, torch.full_like(yb, 1.0 - y_bar), torch.full_like(yb, y_bar))
                 loss_main = (F.binary_cross_entropy_with_logits(lgs, yb, reduction="none") * per_ex_w).mean()
 
@@ -467,8 +651,7 @@ def train_relsq_gnn_single_slot(
             torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
             opt.step()
 
-        # Validation checkpointing every 2 epochs (strictly on val_idx)
-        if (ep + 1) % 2 == 0 or ep == epochs - 1:
+        if (ep + 1) % 2 == 0 or ep == n_train_epochs - 1:
             va_out = predict_relsq_gnn(model, va_graphs, max_seq, device=device, return_rollout=False)
             va_m = va_out["memberships"][:, 0]
             va_auc = float(auroc(y_va, va_m)) if len(np.unique(y_va)) > 1 else 0.5
@@ -481,47 +664,58 @@ def train_relsq_gnn_single_slot(
     tr_out = predict_relsq_gnn(model, tr_graphs, max_seq, device=device, return_rollout=True)
     te_out = predict_relsq_gnn(model, te_graphs, max_seq, device=device, return_rollout=True)
 
-    # Upgrade training witness attribution with fast batched positive token-occlusion
-    # drop(v) = max(0, logit(G) - logit(G \ {v})) on up to 48 high-confidence positives.
-    # Unlike unsigned L2 gradients, causal occlusion isolates strictly positive witness chains!
-    tr_m0 = tr_out["memberships"][:, 0]
-    pos_cands = np.where((y_tr > 0.5) & (tr_m0 >= 0.5))[0]
-    if len(pos_cands) < 5:
-        pos_cands = np.argsort(tr_m0)[::-1][: min(32, len(tr_m0))]
-    if len(pos_cands) > 48:
-        order = np.argsort(tr_m0[pos_cands])[::-1][:48]
-        pos_cands = pos_cands[order]
+    # Leave-one-out token occlusion drop(v) = max(0, logit(G) - logit(G \ {v}))
+    if attribution_mode in ("occlusion", "untrained_occlusion"):
+        tr_m0 = tr_out["memberships"][:, 0]
+        if attribution_mode == "untrained_occlusion":
+            pos_cands = np.where(y_tr > 0.5)[0]
+        else:
+            pos_cands = np.where((y_tr > 0.5) & (tr_m0 >= 0.5))[0]
+        if len(pos_cands) < 5:
+            pos_cands = np.argsort(tr_m0)[::-1][: min(32, len(tr_m0))]
+        if len(pos_cands) > 48:
+            order = np.argsort(tr_m0[pos_cands])[::-1][:48]
+            pos_cands = pos_cands[order]
 
-    if len(pos_cands) > 0:
-        occ_roll = np.zeros_like(tr_out["rollout_attn"])
-        with torch.no_grad():
-            for li in pos_cands:
-                g = tr_graphs[int(li)]
-                L = int(g["length"])
-                base_lg = float(model(collate_sparse_graphs([g], device=device))["logits"][0, 0].item())
-                occ_graphs = []
-                for p in range(L):
-                    g2 = dict(g)
-                    t2 = g["token_ids"].copy()
-                    t2[p] = 0
-                    g2["token_ids"] = t2
-                    occ_graphs.append(g2)
-                lgs_occ = model(collate_sparse_graphs(occ_graphs, device=device))["logits"][:, 0].cpu().numpy()
-                drops = np.maximum(0.0, base_lg - lgs_occ)
-                ds_sum = float(drops.sum())
-                if ds_sum > 1e-8:
-                    occ_roll[int(li), 0, :L] = drops / ds_sum
-        # Keep causal occlusion on sampled positives and gradient saliency elsewhere
-        has_occ = occ_roll[:, 0, :].sum(axis=1) > 0
-        tr_out["rollout_attn"][has_occ] = occ_roll[has_occ]
-        # Pass only occlusion-attributed positives as active witnesses if >= 10 found
-        tr_m_for_extract = tr_out["memberships"].copy()
-        if int(has_occ.sum()) >= 10:
-            tr_m_for_extract[~has_occ, 0] = 0.0
+        if len(pos_cands) > 0:
+            occ_roll = np.zeros_like(tr_out["rollout_attn"])
+            with torch.no_grad():
+                for li in pos_cands:
+                    g = tr_graphs[int(li)]
+                    L = int(g["length"])
+                    base_lg = float(model(collate_sparse_graphs([g], device=device))["logits"][0, 0].item())
+                    # On wide graphs (L > 48), screen via gradient saliency to top-48 positions
+                    # so leave-one-out occlusion stays O(1) in distractor width C!
+                    if L > 48:
+                        grad_scores = tr_out["rollout_attn"][int(li), 0, :L]
+                        cand_pos = np.argsort(grad_scores)[::-1][:48]
+                    else:
+                        cand_pos = np.arange(L, dtype=np.int64)
+                    occ_graphs = []
+                    for p in cand_pos:
+                        g2 = dict(g)
+                        t2 = g["token_ids"].copy()
+                        t2[int(p)] = 0
+                        g2["token_ids"] = t2
+                        occ_graphs.append(g2)
+                    lgs_occ = model(collate_sparse_graphs(occ_graphs, device=device))["logits"][:, 0].cpu().numpy()
+                    drops = np.maximum(0.0, base_lg - lgs_occ)
+                    ds_sum = float(drops.sum())
+                    if ds_sum > 1e-8:
+                        occ_roll[int(li), 0, cand_pos] = drops / ds_sum
+            has_occ = occ_roll[:, 0, :].sum(axis=1) > 0
+            tr_out["rollout_attn"][has_occ] = occ_roll[has_occ]
+            tr_m_for_extract = tr_out["memberships"].copy()
+            if attribution_mode == "untrained_occlusion":
+                tr_m_for_extract[:, 0] = 0.0
+                tr_m_for_extract[has_occ, 0] = 1.0
+            elif int(has_occ.sum()) >= 10:
+                tr_m_for_extract[~has_occ, 0] = 0.0
+        else:
+            tr_m_for_extract = tr_out["memberships"]
     else:
         tr_m_for_extract = tr_out["memberships"]
 
-    # Extract existential witness-tree candidate first (using exact train_idx slice)
     ex_rules = extract_subgroup_rules(
         vocab=serialized.vocab,
         token_ids=serialized.token_ids[train_idx],
@@ -531,11 +725,10 @@ def train_relsq_gnn_single_slot(
         edge_matrix=serialized.edge_matrix[train_idx],
         entity_ids=serialized.entity_ids[train_idx],
         y_train=y_tr,
-        max_conjuncts=5,
+        max_conjuncts=6,
     )
     base_rule = ex_rules[0] if ex_rules else None
 
-    # Extract & evaluate best executable hard Prolog rule (existential OR conditional COUNT/AVG)
     hard = extract_and_evaluate_hard_rule(
         dataset=dataset,
         serialized=serialized,
@@ -548,6 +741,8 @@ def train_relsq_gnn_single_slot(
         head_name=head_name,
         allow_aggregates=(pooling_agg == "hybrid"),
         top_k_witems=12,
+        val_idx=val_idx if use_val_pruning else None,
+        abstain_on_nonpositive_val=abstain_on_nonpositive_val,
     )
 
     # Also compute training mask of the extracted hard rule (needed by boosting/covering!)
@@ -586,6 +781,8 @@ def _evaluate_hard_rule_on_indices(
     """Re-execute an extracted hard rule (existential or conditional aggregate) on arbitrary indices."""
     import pandas as pd
 
+    if hard.rule_type == "empty":
+        return np.zeros(len(indices), dtype=bool)
     if hard.rule_type == "existential" and base_rule is not None and base_rule.clause is not None:
         return evaluate_relational_clause(
             base_rule.clause,

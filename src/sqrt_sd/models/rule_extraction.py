@@ -466,7 +466,7 @@ def _extract_witness_lgg_clause(
     y_train: Optional[np.ndarray] = None,
     sample_weights: Optional[np.ndarray] = None,
     min_support: float = 0.65,
-    max_chain_hops: int = 3,
+    max_chain_hops: int = 4,
     max_literals_per_var: int = 4,
 ) -> Optional[RelationalClause]:
     """Neural Skolem Witness + Mode-Anchored Soft LGG (Least General Generalization) extractor.

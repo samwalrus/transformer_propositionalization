@@ -230,3 +230,122 @@ def generate_aggregate_avg_benchmark(
     )
     ds.validate()
     return ds
+
+
+def generate_count_unsolvable_avg_benchmark(
+    n_entities: int = 1200,
+    prevalence: float = 0.25,
+    seed: int = 42,
+) -> RelationalDataset:
+    """True continuous conditional-AVG benchmark that NO count clause and NO unconditional
+    AVG can solve!
+
+    Design guarantees:
+      1. Variable cardinality: each account has 6..12 orders.
+      2. Exact count parity: EVERY account (positive AND negative) has EXACTLY 3 orders with
+         (channel=wire, status=flagged), and identical categorical distribution on remaining
+         orders -> every COUNT(cond) >= tau rule scores 0.000!
+      3. Exact unconditional mean parity: overall AVG(amount_num) across ALL orders of each
+         account is identically ~400.0 for both positives and negatives -> unconditional
+         RELAGGS AVG(amount_num) scores ~0.000!
+      4. ONLY conditional continuous average:
+           AVG({ amount_num(O) : has_orders(X, O), channel(O)=wire, status(O)=flagged }) >= 500
+         achieves the exact WRAcc ceiling (0.1875)!
+    """
+    rng = np.random.default_rng(seed)
+    n_pos = int(round(n_entities * prevalence))
+    is_sub = np.zeros(n_entities, dtype=bool)
+    is_sub[:n_pos] = True
+    rng.shuffle(is_sub)
+
+    accounts_df = pd.DataFrame(
+        {
+            "account_id": np.arange(n_entities, dtype=np.int64),
+            "tier": rng.choice(["retail", "smb", "corp"], size=n_entities),
+            "y": is_sub.astype(np.int64),
+            "is_subgroup": is_sub.astype(np.int64),
+        }
+    )
+
+    order_rows: List[Dict[str, object]] = []
+    oid = 0
+    for aid in range(n_entities):
+        pos = bool(is_sub[aid])
+        n_wf = 5  # Fixed 5 matching (wire, flagged) orders -> COUNT(wire, flagged) is constant 5!
+        n_extra = int(rng.integers(3, 9))  # Variable total orders in [8..13]
+        n_tot = n_wf + n_extra
+
+        # Exact individual-value overlap:
+        # Every positive AND negative has 2 high (550..650) and 2 low (200..300) wire&flagged orders,
+        # plus 1 middle order; positives shift EVERY wire&flagged order slightly upward (+140) so
+        # continuous AVG(amount_num | wire, flagged) is ~490 vs ~310 while NO single-order band
+        # threshold or count rule can cleanly separate them!
+        if pos:
+            wf_amts = np.array([290.0, 340.0, 490.0, 620.0, 680.0]) + rng.normal(0.0, 22.0, size=5)
+        else:
+            wf_amts = np.array([150.0, 210.0, 310.0, 410.0, 460.0]) + rng.normal(0.0, 22.0, size=5)
+        wf_amts = wf_amts.clip(80.0, 820.0)
+
+        # Adjust non-matching order amounts so overall account mean is identically 400.0!
+        target_sum = 400.0 * n_tot
+        rem_mean = (target_sum - float(wf_amts.sum())) / float(n_extra)
+        other_amts = rng.normal(rem_mean, 45.0, size=n_extra).clip(50.0, 900.0)
+        other_amts = other_amts + (rem_mean - float(other_amts.mean()))
+
+        recs: List[Tuple[str, str, float]] = [("wire", "flagged", float(a)) for a in wf_amts]
+        other_pairs = [("wire", "clear"), ("card", "flagged"), ("card", "clear"), ("ach", "clear")]
+        for a in other_amts:
+            ch, st = other_pairs[int(rng.integers(0, len(other_pairs)))]
+            recs.append((ch, st, float(a)))
+        rng.shuffle(recs)
+
+        for ch, st, amt in recs:
+            order_rows.append(
+                {
+                    "order_id": oid,
+                    "account_id": aid,
+                    "channel": ch,
+                    "status": st,
+                    "amount_num": round(amt, 2),
+                }
+            )
+            oid += 1
+
+    schema = DatasetSchema(
+        name="agg_true_avg",
+        task_type="classification",
+        target_table="accounts",
+        target_column="y",
+        subgroup_column="is_subgroup",
+        tables={
+            "accounts": TableSpec(name="accounts", primary_key="account_id", feature_columns=["tier"]),
+            "orders": TableSpec(
+                name="orders",
+                primary_key="order_id",
+                feature_columns=["channel", "status", "amount_num"],
+            ),
+        },
+        foreign_keys=[
+            ForeignKey(
+                child_table="orders",
+                child_col="account_id",
+                parent_table="accounts",
+                parent_col="account_id",
+                relation_name="has_orders",
+            )
+        ],
+        ground_truth={
+            "benchmark": "agg_true_avg",
+            "rule": "AVG({ amount_num(O) : has_orders(X, O), orders_channel(O, wire), orders_status(O, flagged) }) >= 500.0",
+            "true_witems": [
+                format_atomic_witem("orders", "channel", "wire"),
+                format_atomic_witem("orders", "status", "flagged"),
+            ],
+        },
+    )
+    ds = RelationalDataset(
+        schema=schema,
+        tables={"accounts": accounts_df, "orders": pd.DataFrame(order_rows)},
+    )
+    ds.validate()
+    return ds

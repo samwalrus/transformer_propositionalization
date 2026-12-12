@@ -328,3 +328,21 @@ def load_rel_f1_drivers(
             "entry_circuits": t_entry_circuits,
         },
     )
+
+
+def get_rel_f1_dnf_temporal_indices(
+    dataset: RelationalDataset,
+    raw_dir: Path = Path("data/raw/rel_f1"),
+    val_year: int = 2005,
+    test_year: int = 2010,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return strictly chronological (train_idx, val_idx, test_idx) for the F1 DNF task
+    partitioned by race year (train < val_year, val in [val_year, test_year), test >= test_year)."""
+    races = pd.read_parquet(raw_dir / "races.parquet")[["raceId", "year"]]
+    race_yr = dict(zip(races["raceId"].astype(int), races["year"].astype(int)))
+    res_df = dataset.tables["results"]
+    years = np.array([race_yr.get(int(r), 2000) for r in res_df["raceId"].values], dtype=np.int64)
+    train_idx = np.where(years < val_year)[0].astype(np.int64)
+    val_idx = np.where((years >= val_year) & (years < test_year))[0].astype(np.int64)
+    test_idx = np.where(years >= test_year)[0].astype(np.int64)
+    return train_idx, val_idx, test_idx

@@ -390,6 +390,8 @@ def run_official_ssdpp(
     max_rules: int = 5,
     max_hops: int = 3,
     positive_only: bool = True,
+    alpha_gain: float = 1.0,
+    min_support: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Explicit two-stage `Stage 1 (Prop) -> Stage 2 (Official Hugo Proença RuleList SSD++)`."""
     if str(RULELIST_DIR) not in sys.path:
@@ -419,11 +421,13 @@ def run_official_ssdpp(
     import io
     from contextlib import redirect_stdout
 
+    eff_min_sup = min_support if min_support is not None else max(3, int(0.01 * len(y_tr)))
     model = SubgroupListCategorical(
         max_depth=max_depth,
         beam_width=beam_width,
-        min_support=max(3, int(0.01 * len(y_tr))),
+        min_support=eff_min_sup,
         max_rules=max_rules,
+        alpha_gain=alpha_gain,
     )
     buf = io.StringIO()
     with redirect_stdout(buf):

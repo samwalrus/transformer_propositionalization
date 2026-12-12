@@ -590,3 +590,122 @@ def test_gsea_and_gene_set_segs_baseline() -> None:
     te = np.arange(1, 200, 2)
     segs_res = run_segs_on_gene_sets(genes, y, gene_sets, tr, te, max_conjuncts=2, min_support=8)
     assert segs_res["top1_test_wracc"] > 0.08
+
+
+def test_4way_coreference_benchmark_marginals_matched() -> None:
+    """Verify 4-table 4-way parity has identical 1-, 2-, and 3-way marginals across pos and neg."""
+    import pandas as pd
+    from sqrt_sd.data.synthetic.coreference import generate_4way_coreference_benchmark
+
+    ds = generate_4way_coreference_benchmark(n_entities=80, n_distractor_attrs=0, seed=7)
+    y = ds.tables["target"]["y"].to_numpy()
+    assert abs(float(y.mean()) - 0.25) < 0.05
+
+    # Join full 4-table chains per entity and check every 3-way tuple count matches
+    r = ds.tables["relatives"]
+    w = ds.tables["workplaces"]
+    p = ds.tables["projects"]
+    g = ds.tables["grants"]
+    merged = (
+        r.merge(w, on="rel_id")
+        .merge(p, on="work_id")
+        .merge(g, on="proj_id")
+    )
+    pos_ids = set(ds.tables["target"].loc[ds.tables["target"]["y"] == 1, "target_id"])
+    neg_ids = set(ds.tables["target"].loc[ds.tables["target"]["y"] == 0, "target_id"])
+    e_pos = next(iter(pos_ids))
+    e_neg = next(iter(neg_ids))
+
+    # Map each column to its target-signal binary indicator (0-bits sample from background pools)
+    sig = pd.DataFrame(
+        {
+            "target_id": merged["target_id"],
+            "a": (merged["role"] == "mother").astype(int),
+            "b": (merged["dept"] == "oncology").astype(int),
+            "c": (merged["domain"] == "genomics").astype(int),
+            "d": (merged["status"] == "funded").astype(int),
+        }
+    )
+    sub_pos = sig[sig["target_id"] == e_pos]
+    sub_neg = sig[sig["target_id"] == e_neg]
+    assert len(sub_pos) == len(sub_neg) == 15
+
+    cols = ["a", "b", "c", "d"]
+    # Every 3-way marginal distribution of the target indicators must be identical
+    for drop_idx in range(4):
+        keep = [c for i, c in enumerate(cols) if i != drop_idx]
+        c_pos = sub_pos.groupby(keep).size().sort_index()
+        c_neg = sub_neg.groupby(keep).size().sort_index()
+        assert c_pos.equals(c_neg)
+
+    # Full 4-way positive witness (mother, oncology, genomics, funded) exists ONLY in positives
+    wit = (sig["a"] == 1) & (sig["b"] == 1) & (sig["c"] == 1) & (sig["d"] == 1)
+    assert set(sig.loc[wit, "target_id"]) == pos_ids
+
+
+def test_count_unsolvable_avg_benchmark_properties() -> None:
+    """Verify COUNT-unsolvable continuous AVG benchmark has constant filtered count and balanced mean."""
+    from sqrt_sd.data.synthetic.aggregates import generate_count_unsolvable_avg_benchmark
+
+    ds = generate_count_unsolvable_avg_benchmark(n_entities=200, seed=11)
+    tgt = ds.tables[ds.schema.target_table]
+    pk = ds.schema.tables[ds.schema.target_table].primary_key
+    orders = ds.tables["orders"]
+    assert abs(float(tgt["y"].mean()) - 0.25) < 0.05
+
+    # Every account must have exactly 5 (wire, flagged) orders
+    wf = orders[(orders["channel"] == "wire") & (orders["status"] == "flagged")]
+    counts = wf.groupby(pk).size()
+    assert (counts == 5).all() and len(counts) == len(tgt)
+
+    # Variable total cardinality (8..13)
+    tot_counts = orders.groupby(pk).size()
+    assert tot_counts.min() >= 8 and tot_counts.max() <= 13 and tot_counts.nunique() >= 4
+
+    # Conditional average separates positives (>= 400) from negatives (< 400) cleanly
+    cond_avg = wf.groupby(pk)["amount_num"].mean().reindex(tgt[pk]).to_numpy()
+    y = tgt["y"].to_numpy()
+    assert cond_avg[y == 1].min() >= 400.0
+    assert cond_avg[y == 0].max() < 400.0
+
+
+def test_quantitative_numeric_column_guard() -> None:
+    """Categorical identifier codes (atomtype, bondtype, id) must be excluded from conditional AVG."""
+    from sqrt_sd.models.aggregate_rule_extraction import is_quantitative_numeric_column
+
+    vals = np.linspace(1.0, 100.0, 20)
+    assert is_quantitative_numeric_column("atomtype", vals) is False
+    assert is_quantitative_numeric_column("bond_type", vals) is False
+    assert is_quantitative_numeric_column("driver_id", vals) is False
+    assert is_quantitative_numeric_column("category_code", vals) is False
+    assert is_quantitative_numeric_column("binary_flag", np.array([0.0, 1.0] * 10)) is False
+    assert is_quantitative_numeric_column("amount_num", vals) is True
+    assert is_quantitative_numeric_column("n_in_edges", np.array([0.0, 1.0, 2.0, 3.0, 4.0] * 3)) is True
+
+
+def test_relsq_gnn_aggr_readout_and_extractor_ablations_smoke() -> None:
+    """Verify RelSQ-GNN explicit aggr/readout flags, validation pruning, and extractor ablations."""
+    from sqrt_sd.models.relsq_gnn import train_relsq_gnn_single_slot
+
+    ds = generate_coreference_benchmark(depth=1, n_entities=120, seed=19)
+    ser = serialize_relational_dataset(ds, max_hops=2)
+    tr = np.arange(72, dtype=np.int64)
+    va = np.arange(72, 96, dtype=np.int64)
+    te = np.arange(96, 120, dtype=np.int64)
+
+    for aggr, readout in (("add", "max"), ("mean", "max_attn")):
+        r = train_relsq_gnn_single_slot(
+            ds, ser, tr, va, te, d_model=16, n_layers=2, aggr=aggr, readout=readout, epochs=4, seed=19
+        )
+        assert np.isfinite(r["hard_test_wracc"])
+        assert np.isfinite(r["soft_test_wracc"])
+        assert "subgroup_1(X) :- " in r["prolog"]
+
+    r_univ = train_relsq_gnn_single_slot(
+        ds, ser, tr, va, te, d_model=16, n_layers=2, attribution_mode="univariate", epochs=1, seed=19
+    )
+    assert np.isfinite(r_univ["hard_test_wracc"])
+    r_untr = train_relsq_gnn_single_slot(
+        ds, ser, tr, va, te, d_model=16, n_layers=2, attribution_mode="untrained_occlusion", epochs=1, seed=19
+    )
+    assert np.isfinite(r_untr["hard_test_wracc"])
