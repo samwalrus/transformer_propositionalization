@@ -24,7 +24,18 @@ import numpy as np
 import torch
 
 from scripts.run_experiments import make_splits
-from sqrt_sd.baselines.methods import run_propstar_bow_baseline, run_wordification_beam_sd
+from sqrt_sd.baselines.methods import (
+    run_propstar_bow_baseline,
+    run_relaggs_baseline,
+    run_rsd_treeliker_baseline,
+    run_wordification_beam_sd,
+)
+from sqrt_sd.baselines.sd_and_ilp import (
+    run_metagol_ilp,
+    run_noisy_popper_ilp,
+    run_prop_then_dssd,
+    run_prop_then_ssdpp,
+)
 from sqrt_sd.data.synthetic import generate_coreference_benchmark, generate_planted_k_benchmark
 from sqrt_sd.data.witemizer import serialize_relational_dataset, wordification_feature_matrix
 from sqrt_sd.models.sqrt import SQRTConfig
@@ -388,6 +399,157 @@ def benchmark_rule_budget(seed: int = 42, epochs: int = 45) -> List[Dict[str, An
     return rows
 
 
+def augment_extended_baselines(data: Dict[str, Any], seed: int = 42) -> Dict[str, Any]:
+    """Augment existing scaling_benchmark.json rows with RELAGGS, RSD/TreeLiker, DSSD, SSD++, Popper-Noisy, and Metagol."""
+    # --- Axis 1: Distractor Attributes C (N=1000, d=1) ---
+    print("\n=== AUGMENT AXIS 1: Distractor Attributes C (RELAGGS, RSD/TreeLiker, Cross2->SSD++, Popper, Metagol) ===", flush=True)
+    for row in data.get("distractors", []):
+        c_dist = int(row["n_distractors"])
+        ds = generate_coreference_benchmark(
+            depth=1, n_entities=1000, n_children=4, n_distractor_attrs=c_dist, seed=seed
+        )
+        ser = serialize_relational_dataset(ds, max_hops=2)
+        tr, _, te = make_splits(ser.y, seed=seed)
+
+        m_rel, dt_rel, mb_rel = _measure(lambda: run_relaggs_baseline(ds, tr, te, max_hops=2))
+        row["relaggs"] = {
+            "time_sec": round(dt_rel, 3),
+            "peak_mb": round(mb_rel, 2),
+            "feature_dim": int(m_rel["feature_dim"]),
+            "wracc": round(float(m_rel["test_wracc"]), 4),
+        }
+
+        m_rsd, dt_rsd, mb_rsd = _measure(lambda: run_rsd_treeliker_baseline(ds, tr, te, max_hops=2))
+        row["rsd_treeliker"] = {
+            "time_sec": round(dt_rsd, 3),
+            "peak_mb": round(mb_rsd, 2),
+            "feature_dim": int(m_rsd["feature_dim"]),
+            "wracc": round(float(m_rsd["test_wracc"]), 4),
+        }
+
+        m_ssd, dt_ssd, mb_ssd = _measure(
+            lambda: run_prop_then_ssdpp(ds, tr, te, prop_method="word_cross_n2", k_max=3, max_hops=2)
+        )
+        row["cross2_ssdpp"] = {
+            "time_sec": round(dt_ssd, 3),
+            "peak_mb": round(mb_ssd, 2),
+            "feature_dim": int(m_ssd["prop_feature_dim"]),
+            "wracc": round(float(m_ssd["top1_test_wracc"]), 4),
+        }
+
+        m_pp, dt_pp, mb_pp = _measure(lambda: run_noisy_popper_ilp(ds, tr, te, max_hops=2))
+        row["noisy_popper"] = {
+            "time_sec": round(dt_pp, 3),
+            "peak_mb": round(mb_pp, 2),
+            "wracc": round(float(m_pp["test_wracc"]), 4),
+        }
+
+        # Real SWI-Prolog Metagol (subprocess; report wall-clock time & status)
+        m_mg = run_metagol_ilp(ds, tr, te, max_clauses=3, max_train_examples=120, timeout_sec=15, seed=seed)
+        row["metagol"] = {
+            "time_sec": round(float(m_mg["time_sec"]), 3),
+            "status": str(m_mg["status"]),
+            "wracc": round(float(m_mg["test_wracc"]), 4),
+        }
+        print(
+            f"  C={c_dist:<2} | RELAGGS={dt_rel:.2f}s ({row['relaggs']['feature_dim']}d) | "
+            f"RSD/TreeL={dt_rsd:.2f}s ({row['rsd_treeliker']['feature_dim']}d) | "
+            f"Cross2->SSD++={dt_ssd:.2f}s | Popper={dt_pp:.2f}s | "
+            f"Metagol={row['metagol']['time_sec']:.2f}s ({row['metagol']['status']})",
+            flush=True,
+        )
+
+    # --- Axis 2: Dataset Size N (C=4, 3-table d=2) ---
+    print("\n=== AUGMENT AXIS 2: Dataset Size N (RELAGGS, RSD/TreeLiker, DSSD, SSD++, Popper, Metagol) ===", flush=True)
+    for row in data.get("dataset_size", []):
+        n_ent = int(row["n_entities"])
+        ds = generate_coreference_benchmark(
+            depth=2, n_entities=n_ent, n_children=4, n_distractor_attrs=4, seed=seed
+        )
+        ser = serialize_relational_dataset(ds, max_hops=3)
+        tr, _, te = make_splits(ser.y, seed=seed)
+
+        m_rel, dt_rel, mb_rel = _measure(lambda: run_relaggs_baseline(ds, tr, te, max_hops=3))
+        row["relaggs"] = {"time_sec": round(dt_rel, 3), "peak_mb": round(mb_rel, 2)}
+
+        m_rsd, dt_rsd, mb_rsd = _measure(lambda: run_rsd_treeliker_baseline(ds, tr, te, max_hops=2))
+        row["rsd_treeliker"] = {"time_sec": round(dt_rsd, 3), "peak_mb": round(mb_rsd, 2)}
+
+        m_dssd, dt_dssd, mb_dssd = _measure(
+            lambda: run_prop_then_dssd(ds, tr, te, prop_method="word_cross_n2", num_subgroups=3, max_hops=3)
+        )
+        row["cross2_dssd"] = {"time_sec": round(dt_dssd, 3), "peak_mb": round(mb_dssd, 2)}
+
+        m_ssd, dt_ssd, mb_ssd = _measure(
+            lambda: run_prop_then_ssdpp(ds, tr, te, prop_method="word_cross_n2", k_max=3, max_hops=3)
+        )
+        row["cross2_ssdpp"] = {"time_sec": round(dt_ssd, 3), "peak_mb": round(mb_ssd, 2)}
+
+        m_pp, dt_pp, mb_pp = _measure(lambda: run_noisy_popper_ilp(ds, tr, te, max_hops=2))
+        row["noisy_popper"] = {"time_sec": round(dt_pp, 3), "peak_mb": round(mb_pp, 2)}
+
+        # Real SWI-Prolog Metagol given full training split (capped at 15s timeout to show scaling/timeout)
+        m_mg = run_metagol_ilp(
+            ds, tr, te, max_clauses=4, max_train_examples=min(len(tr), 2000), timeout_sec=15, seed=seed
+        )
+        row["metagol"] = {
+            "time_sec": round(float(m_mg["time_sec"]), 3),
+            "status": str(m_mg["status"]),
+            "wracc": round(float(m_mg["test_wracc"]), 4),
+        }
+        print(
+            f"  N={n_ent:<5} | RELAGGS={dt_rel:5.2f}s ({mb_rel:5.1f}MB) | "
+            f"RSD/TreeL={dt_rsd:5.2f}s ({mb_rsd:5.1f}MB) | Cross2->DSSD={dt_dssd:5.2f}s ({mb_dssd:5.1f}MB) | "
+            f"Cross2->SSD++={dt_ssd:5.2f}s | Popper={dt_pp:5.2f}s | "
+            f"Metagol={row['metagol']['time_sec']:5.2f}s ({row['metagol']['status']})",
+            flush=True,
+        )
+
+    # --- Axis 3: Rule Budget K_max on Planted K*=2 (N=2500) ---
+    print("\n=== AUGMENT AXIS 3: Rule Budget K_max (W1->SSD++, Cross2->DSSD, Cross2->SSD++) ===", flush=True)
+    ds_k = generate_planted_k_benchmark(k_true=2, n_entities=2500, label_noise=0.02, seed=seed + 2)
+    ser_k = serialize_relational_dataset(ds_k, max_hops=2)
+    tr_k, _, te_k = make_splits(ser_k.y, seed=seed + 2)
+    for row in data.get("rule_budget", []):
+        kb = int(row["k_budget"])
+        m_w1s, dt_w1s, mb_w1s = _measure(
+            lambda k=kb: run_prop_then_ssdpp(ds_k, tr_k, te_k, prop_method="word_n1", k_max=k, max_hops=2)
+        )
+        m_x2d, dt_x2d, mb_x2d = _measure(
+            lambda k=kb: run_prop_then_dssd(
+                ds_k, tr_k, te_k, prop_method="word_cross_n2", num_subgroups=k, overlap_gamma=0.0, max_hops=2
+            )
+        )
+        m_x2s, dt_x2s, mb_x2s = _measure(
+            lambda k=kb: run_prop_then_ssdpp(ds_k, tr_k, te_k, prop_method="word_cross_n2", k_max=k, max_hops=2)
+        )
+        row["w1_ssdpp"] = {
+            "time_sec": round(dt_w1s, 2),
+            "peak_mb": round(mb_w1s, 2),
+            "k_found": int(m_w1s["num_subgroups_found"]),
+            "hard_union_wracc": round(float(m_w1s["set_union_wracc"]), 4),
+        }
+        row["cross2_dssd"] = {
+            "time_sec": round(dt_x2d, 2),
+            "peak_mb": round(mb_x2d, 2),
+            "k_found": int(m_x2d["num_subgroups_found"]),
+            "hard_union_wracc": round(float(m_x2d["set_union_wracc"]), 4),
+        }
+        row["cross2_ssdpp"] = {
+            "time_sec": round(dt_x2s, 2),
+            "peak_mb": round(mb_x2s, 2),
+            "k_found": int(m_x2s["num_subgroups_found"]),
+            "hard_union_wracc": round(float(m_x2s["set_union_wracc"]), 4),
+        }
+        print(
+            f"  K_max={kb} | W1->SSD++: K_hat={row['w1_ssdpp']['k_found']} | "
+            f"Cross2->DSSD: K_hat={row['cross2_dssd']['k_found']} ({dt_x2d:.2f}s) | "
+            f"Cross2->SSD++: K_hat={row['cross2_ssdpp']['k_found']} ({dt_x2s:.2f}s)",
+            flush=True,
+        )
+    return data
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("results/scaling_benchmark.json"))
@@ -400,6 +562,11 @@ def main() -> None:
         default=[1, 2, 3],
         choices=(1, 2, 3),
         help="Which scaling axes to run (merges into existing output JSON if present).",
+    )
+    parser.add_argument(
+        "--augment-baselines",
+        action="store_true",
+        help="Augment existing scaling_benchmark.json with RELAGGS, RSD/TreeLiker, DSSD, SSD++, Popper, and Metagol.",
     )
     args = parser.parse_args()
 
@@ -418,12 +585,15 @@ def main() -> None:
     if args.output.exists():
         out = json.loads(args.output.read_text(encoding="utf-8"))
 
-    if 1 in args.axes:
-        out["distractors"] = benchmark_distractors(seed=args.seed)
-    if 2 in args.axes:
-        out["dataset_size"] = benchmark_dataset_size(seed=args.seed)
-    if 3 in args.axes:
-        out["rule_budget"] = benchmark_rule_budget(seed=args.seed)
+    if args.augment_baselines:
+        out = augment_extended_baselines(out, seed=args.seed)
+    else:
+        if 1 in args.axes:
+            out["distractors"] = benchmark_distractors(seed=args.seed)
+        if 2 in args.axes:
+            out["dataset_size"] = benchmark_dataset_size(seed=args.seed)
+        if 3 in args.axes:
+            out["rule_budget"] = benchmark_rule_budget(seed=args.seed)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w", encoding="utf-8") as fh:

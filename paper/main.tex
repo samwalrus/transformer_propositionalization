@@ -645,7 +645,7 @@ Mushroom & 8124 & $0.194 \pm 0.004$ & --- & --- & $0.249 \pm 0.000$ & $\mathbf{0
 \begin{figure}[tb]
   \centering
   \includegraphics[width=\linewidth]{figures/fig4_real_benchmarks_wracc.pdf}
-  \caption{Test WRAcc (Mean $\pm$ SD across 5-fold CV) comparing Wordification ($n=1, 2$), PropStar, and \SQRT{} across nine real benchmarks.}
+  \caption{Test WRAcc (Mean $\pm$ SD, 5-fold CV) comparing all evaluated baselines---\code{Prop $\to$ DSSD}, \code{Prop $\to$ SSD++}, RELAGGS, RSD/TreeLiker, Popper-Noisy, PropStar, and \SQRT{} (\SQRT{}-Hybrid on multi-table benchmarks)---across (a)~five multi-table relational datasets and (b)~three propositional SSD++/DSSD datasets.}
   \label{fig:real}
 \end{figure}
 
@@ -658,7 +658,7 @@ A natural question is how \SQRT{} compares directly against modern propositional
   \item \textbf{First-order ILP operates natively on relational tables, but collides with noise and with the classification-vs.-SD distinction.} We execute \textbf{real SWI-Prolog Metagol} (\code{metagol.pl} with \code{ident}, \code{conj}, \code{precon}, and \code{chain} metarules) directly on exported Prolog facts, alongside a \textbf{Noisy Popper-ILP} baseline (Generate-Test-Constrain over first-order clauses maximizing classification accuracy $\mathrm{TP}+\mathrm{TN}$ with branch-and-bound specialization pruning, as in MaxSynth~\cite{hocquette2024maxsynth}).
 \end{enumerate}
 
-\paragraph{1. Noise Sensitivity and Probabilistic Risk Cohorts (Table~\ref{tab:noise_ilp}).}
+\paragraph{1. Noise Sensitivity and Probabilistic Risk Cohorts (Table~\ref{tab:noise_ilp}, Figure~\ref{fig:noise_ilp}).}
 We evaluate all methods on the 3-table co-reference task ($d=2$, $C=4$, $N=1{,}500$) under $0\%, 5\%, 15\%, 25\%$ symmetric label-flip noise, plus a classic \emph{probabilistic subgroup discovery} regime where $P(y=1 \mid S^*) = 0.45$ versus $P(y=1 \mid \neg S^*) = 0.10$ ($4.5\times$ lift, yet below $50\%$ absolute purity):
 \begin{itemize}
   \item \textbf{Real Metagol excels at 0\% noise, then collapses immediately:} At $0\%$ noise, SWI-Prolog Metagol solves $3/3$ seeds in $0.9\text{--}2.5$\,s ($\WRAcc = 0.188$) by inventing exact intermediate predicates:
@@ -690,6 +690,13 @@ Prob.\ 45\% vs.\ 10\% & $0.000 \pm 0.000$ (0/3) & $0.005 \pm 0.002$ & $0.000 \pm
 \bottomrule
 \end{tabular}}
 \end{table}
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig5_noise_and_prob_ilp.pdf}
+  \caption{Head-to-head comparison of real SWI-Prolog Metagol, Noisy Popper-ILP, two-stage \code{W1/Cross2 $\to$ SSD++}, and end-to-end \SQRT{} under $0\%\text{--}25\%$ label noise and probabilistic lift ($P(y=1\mid S^*)=0.45$ vs.\ $0.10$). Exact ILP collapses at $\ge 5\%$ noise, while classification-accuracy ILP fails whenever $P(y=1\mid S^*) < 0.50$.}
+  \label{fig:noise_ilp}
+\end{figure}
 
 \paragraph{2. Planted-$K^*$ Pattern-Explosion Control (Table~\ref{tab:planted_dssd_ssdpp}).}
 Comparing explicit two-stage SD directly against \SQRT{}+MDL on Planted-$K^*$ ($K^* \in \{0,1,2,3\}$, $K_{\max}=5$) highlights three clear behaviors: (1)~\code{W1 $\to$ SSD++} halts at $\hat{K}=0$ for every $K^*$ (Stage~1 lost co-reference); (2)~fixed-$K$ \code{Cross2 $\to$ DSSD} ($K=5$) always emits all $5$ rules (F1 $0.00\text{--}0.57$), confirming pattern explosion without MDL stopping; and (3)~\code{Cross2 $\to$ SSD++} achieves exact $\hat{K}=K^*$ (F1 $1.00$) once Stage~1 builds $399\text{--}499$ compound features, while end-to-end \SQRT{}+MDL achieves nearly identical stopping discipline ($\hat{K}=0, 1, 1.67, 3$; F1 $0.89\text{--}1.00$) without any Stage-1 compound matrix.
@@ -738,19 +745,19 @@ Mushroom & Direct ($116$) & $0.194$ / $0.227$ & $0.240 \pm 0.000$ ($4.8$) & $0.1
 
 \subsection{Computational and Memory Scaling}
 
-Figures~\ref{fig:scaling1} and~\ref{fig:scaling2} summarize runtime, peak RAM (\code{tracemalloc}), and rule-budget scaling: (1)~as distractor attributes $C$ grow from $2$ to $24$, Wordification ($n=3$) explodes to $201{,}983$ features and $459.1$\,MB RAM while \SQRT{} stays at $110$ tokens and $12.2$\,MB ($38\times$ less RAM); (2)~as dataset size $N$ grows from $500$ to $10{,}000$, \SQRT{} scales strictly linearly as $O(N)$ ($5.1\text{s} \to 92.6\text{s}$ on CPU; $25.1$\,MB RAM vs.\ $106.4$\,MB for Wordification $n=2$); and (3)~on Planted $K^*=2$, \SQRT{}+MDL halts at $\hat{K}=2$ while baselines keep emitting spurious rules up to $K_{\max}=5$.
+Figures~\ref{fig:scaling1} and~\ref{fig:scaling2} compare runtime, peak Python RAM (\code{tracemalloc}), feature dimensionality, and rule-budget scaling across all evaluated families (Wordification $n=1, 2, 3$, Cross-Table Wordification $\to$ DSSD/SSD++, RELAGGS, RSD/TreeLiker, Noisy Popper-ILP, real SWI-Prolog Metagol, PropStar, and \SQRT{}+MDL): (1)~as distractor attributes $C$ grow from $2$ to $24$, Wordification ($n=3$) explodes to $201{,}983$ features ($459.1$\,MB RAM) and \code{Cross2}/RSD-TreeLiker grows quadratically to $5{,}917$ features ($66\text{--}85$\,MB), while \SQRT{} stays at $110$ atomic tokens and $12.2$\,MB ($38\times$ less RAM than $n=3$, $5.4\text{--}7.0\times$ less than \code{Cross2 $\to$ SSD++} and RSD/TreeLiker); (2)~as dataset size $N$ grows from $500$ to $10{,}000$ on 3-table $d=2$, \SQRT{} scales strictly linearly as $O(N)$ ($5.1\text{s} \to 92.6\text{s}$ on CPU) using only $25.1$\,MB RAM---$5.6\times$ lower than \code{Cross2 $\to$ DSSD/SSD++}, RSD/TreeLiker, and Popper-Noisy ($141.9$\,MB) and $3.3\times$ lower than RELAGGS ($82.4$\,MB)---while real Metagol climbs from $3.4$\,s to its $15$\,s timeout at $N=5{,}000$ even with $0\%$ noise; and (3)~on Planted $K^*=2$, both \SQRT{}+MDL and \code{Cross2 $\to$ SSD++} halt cleanly at $\hat{K}=2$, whereas \code{W1 $\to$ SSD++} finds $0$ rules (lost co-reference) and \code{Cross2 $\to$ DSSD} / Fixed-$K$ \SQRT{} keep emitting spurious rules up to $K_{\max}=5$.
 
 \begin{figure}[tb]
   \centering
   \includegraphics[width=\linewidth]{figures/fig1_distractor_scaling.pdf}
-  \caption{Scaling with distractor attributes $C$ per table ($N=1{,}000$): (a) combinatorial vocabulary blowup; (b) peak Python memory (MB, log scale); (c) runtime.}
+  \caption{Scaling with distractor attributes $C$ per table ($N=1{,}000$) across Wordification ($n=1,3$), \code{Cross2 $\to$ SSD++}, RSD/TreeLiker, RELAGGS, Popper-Noisy, real Metagol ($0\%$ noise), PropStar, and \SQRT{}: (a)~combinatorial vocabulary blowup; (b)~peak Python memory (MB, log scale); (c)~wall-clock runtime (log scale).}
   \label{fig:scaling1}
 \end{figure}
 
 \begin{figure}[tb]
   \centering
   \includegraphics[width=\linewidth]{figures/fig2_size_and_rules_scaling.pdf}
-  \caption{Scaling with dataset size $N$ and rule budget $K_{\max}$: (a) linear $O(N)$ runtime; (b) peak RAM ($4.2\times$ lower than Wordification $n=2$ at $N=10{,}000$); (c) MDL pattern-explosion control on Planted $K^*=2$.}
+  \caption{Scaling with dataset size $N$ ($C=4$, 3-table $d=2$) and rule budget $K_{\max}$ across all baselines: (a)~runtime scaling (log scale; Metagol hits its $15$\,s cap at $N=5{,}000$); (b)~peak Python RAM (\SQRT{} uses $25.1$\,MB vs.\ $141.9$\,MB for \code{Cross2 $\to$ DSSD/SSD++}, RSD/TreeLiker, and Popper-Noisy, and $82.4$\,MB for RELAGGS); (c)~MDL pattern-explosion control on Planted $K^*=2$.}
   \label{fig:scaling2}
 \end{figure}
 
