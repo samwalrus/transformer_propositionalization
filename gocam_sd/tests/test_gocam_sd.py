@@ -139,3 +139,32 @@ def test_bh_fdr_monotonic_and_bounded() -> None:
     assert np.all((q >= 0.0) & (q <= 1.0))
     assert np.all(np.diff(q) >= -1e-12)
     assert q[0] == 0.005
+
+
+def test_logical_english_compiler_deterministic_and_exact() -> None:
+    """Verify deterministic Prolog <-> Logical English rendering preserves CURIEs and quantifiers."""
+    from gocam_sd.logical_english import (
+        render_causal_chain_2hop,
+        render_causal_refinement_le,
+        render_complex_rule,
+        render_molecular_participant,
+    )
+
+    c1 = render_complex_rule(min_size=3)
+    assert "complex_size(K, S), S >= 3" in c1.prolog
+    assert "at least 3 mapped subunits" in c1.logical_english
+
+    c2 = render_causal_chain_2hop("pos_pos_cascade")
+    assert "causal_edge_pos(A, B), causal_edge_pos(B, C)" in c2.prolog
+    assert "positively regulates B, which in turn positively regulates C" in c2.logical_english
+
+    c3 = render_molecular_participant("is_protein_substrate")
+    assert "molecular_input_of(X, A)" in c3.prolog
+    assert "RO:0002233" in c3.logical_english
+
+    pl, le = render_causal_refinement_le(
+        "GO:0005634", "nucleus", "enables_activity(X, A), causal_edge(A, 'provides_input', B)",
+        "X enables a molecular activity A that provides input for (RO:0002413) a downstream activity B",
+    )
+    assert pl.startswith("subgroup(X) :- annotated_with(X, 'GO:0005634'),")
+    assert "'nucleus' (GO:0005634)" in le and "RO:0002413" in le

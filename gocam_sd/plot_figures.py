@@ -302,12 +302,102 @@ def plot_fig3_donor_pseudoreplication(data: dict) -> None:
     plt.close(fig)
 
 
+def plot_fig4_full7table_and_refinement() -> None:
+    ref_path = REPO_ROOT / "gocam_sd" / "results" / "full7table_and_causal_refinement.json"
+    if not ref_path.exists():
+        return
+    d = json.loads(ref_path.read_text(encoding="utf-8"))
+    by_n = {c["name"]: c for c in d["cohorts"]}
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.8, 4.3), gridspec_kw={"width_ratios": [1.18, 1.0]})
+
+    # Panel (a): Coarse 3-Table Slim vs Full 7-Table GO-CAM vs Flat-GO SEGS vs STRING INTERACT
+    sel = [
+        ("ad_gse5281_donor_down", "AD GSE5281-dn (30v13)"),
+        ("lung_gse19804_up", "Lung GSE19804 (60v60p)"),
+        ("hd_gse33000_down", "HD GSE33000-dn (157v157)"),
+        ("hd_gse33000_up", "HD GSE33000-up (157v157)"),
+        ("ad_gse33000_down", "AD GSE33000-dn (310v157)"),
+        ("sc_ifnb_nk_cells", "scRNA NK Cells (8v8p)"),
+        ("sc_ifnb_cd4_t_cells", "scRNA CD4 T (8v8p)"),
+        ("leukemia_aml", "Leukemia AML (24v24)"),
+        ("breast_gse42568_up", "Breast GSE42568 (104v17)"),
+        ("diabetes_dm2", "Diabetes DM2 (null)"),
+    ]
+    labels = [lbl for _, lbl in sel] + ["19-Cohort Mean"]
+    slim_v = [by_n[k]["coarse_3table_slim"]["mg_cv_wracc"] for k, _ in sel] + [d["summary"]["mean_cv_coarse_3table"]]
+    full_v = [by_n[k]["full_7table_gocam"]["mg_cv_wracc"] for k, _ in sel] + [d["summary"]["mean_cv_full_7table"]]
+    fg_v = [by_n[k]["flat_go_segs"]["model_grouped_cv_wracc"] for k, _ in sel] + [d["summary"]["mean_cv_flat_go"]]
+    full_p = [by_n[k]["full_7table_gocam"]["sample_perm_p_oof"] for k, _ in sel] + [1.0]
+
+    y = np.arange(len(labels))
+    h = 0.27
+    ax1.barh(y - h, slim_v, height=h, color="#f4a582", alpha=0.92, label="Coarse 3-Table Slim GO-CAM (+0.0046)")
+    ax1.barh(y, full_v, height=h, color="#b2182b", alpha=0.92, label="Full 7-Table GO-CAM (+0.0104, 2.3x)")
+    ax1.barh(y + h, fg_v, height=h, color="#4c78a8", alpha=0.88, label="Flat-GO SEGS (+0.0181)")
+    ax1.axvline(0.0, color="#444444", lw=0.8)
+    ax1.axhline(len(labels) - 1.5, color="#888888", ls=":", lw=0.8)
+
+    for yi, (fv, fp) in enumerate(zip(full_v, full_p)):
+        if fp <= 0.05:
+            ax1.text(max(fv, 0) + 0.0007, yi, "*", va="center", fontsize=9.0, fontweight="bold", color="#b2182b")
+
+    ax1.set_yticks(y)
+    ax1.set_yticklabels(labels)
+    ax1.invert_yaxis()
+    ax1.set_xlim(-0.007, 0.036)
+    ax1.set_xlabel("Balanced Louvain Community-Grouped 5-Fold CV WRAcc")
+    ax1.set_title("(a) Restoring Full 7-Table GO-CAM Expressivity (* p<=0.05)", fontweight="bold")
+    ax1.grid(axis="x", alpha=0.25, ls=":")
+    ax1.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.48, -0.17), ncol=2, fontsize=6.9)
+
+    # Panel (b): Within-Pathway Causal Refinement Precision Lift (strictly inside parent Flat-GO pathway T!)
+    ext_map = {(r["source"], r["target"]): r for r in d["external_refinement_replications"]}
+    ad52 = by_n["ad_gse5281_donor_down"]["causal_refinement_50_50"]["example_split"]
+    hd33 = by_n["hd_gse33000_up"]["causal_refinement_50_50"]["example_split"]
+    crc = by_n["colorectal_gse20916_up"]["causal_refinement_50_50"]["example_split"]
+    l1 = ext_map[("lung_gse19188_up", "lung_gse19804_up")]
+    l2 = ext_map[("lung_gse19804_up", "lung_gse19188_up")]
+
+    ref_rows = [
+        ("AD GSE5281-dn (5/5)\ncatalytic complex ^ complex>=2", 100 * ad52["other_in_pathway_precision"], 100 * ad52["refined_precision"], "Adj OR=6.67\n(p=8e-12; perm .005)"),
+        ("Colorectal GSE20916 (3/4)\ncell cycle reg. ^ provides_input", 100 * crc["other_in_pathway_precision"], 100 * crc["refined_precision"], "Adj OR=3.73\n(p=0.022)"),
+        ("HD GSE33000-up (5/5)\npos. reg. biosynth. ^ substrate", 100 * hd33["other_in_pathway_precision"], 100 * hd33["refined_precision"], "Adj OR=2.22\n(p=6e-4; perm .005)"),
+        ("Ext. Lung 19804->19188\nnucleus ^ provides_input", 100 * l2["other_in_pathway_precision"], 100 * l2["refined_precision"], "Adj OR=1.65\n(p=0.024; perm .010)"),
+        ("Ext. Lung 19188->19804\nmembr. lumen ^ provides_input", 100 * l1["other_in_pathway_precision"], 100 * l1["refined_precision"], "Adj OR=1.81\n(p=0.006; perm .035)"),
+    ]
+    y2 = np.arange(len(ref_rows))
+    h2 = 0.34
+    base_p = [r[1] for r in ref_rows]
+    ref_p = [r[2] for r in ref_rows]
+    ax2.barh(y2 - h2 / 2, base_p, height=h2, color="#aec7e8", edgecolor="#4c78a8", lw=0.6, label="Rest of Flat-GO Pathway (T \\ M)")
+    ax2.barh(y2 + h2 / 2, ref_p, height=h2, color="#2ca02c", alpha=0.88, edgecolor="#1b6b1b", lw=0.6, label="GO-CAM Causal Refinement (T ^ M)")
+
+    for yi, (bp, rp, ann) in enumerate(zip(base_p, ref_p, [r[3] for r in ref_rows])):
+        ax2.text(rp + 1.5, yi + 0.05, ann, va="center", fontsize=6.4, color="#145214", fontweight="bold")
+
+    ax2.set_yticks(y2)
+    ax2.set_yticklabels([r[0] for r in ref_rows], fontsize=7.0)
+    ax2.invert_yaxis()
+    ax2.set_xlim(0, 102)
+    ax2.set_xlabel("Held-Out DE Precision Strictly Inside Parent Pathway T (%)")
+    ax2.set_title("(b) Within-Pathway Causal Refinement (Unseen Donors)", fontweight="bold")
+    ax2.grid(axis="x", alpha=0.25, ls=":")
+    ax2.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.48, -0.17), ncol=2, fontsize=6.9)
+
+    plt.tight_layout()
+    fig.savefig(FIG_DIR / "fig4_full7table_and_causal_refinement.pdf", bbox_inches="tight", dpi=300)
+    fig.savefig(FIG_DIR / "fig4_full7table_and_causal_refinement.png", bbox_inches="tight", dpi=200)
+    plt.close(fig)
+
+
 def main() -> None:
     data = json.loads(RESULTS_JSON.read_text(encoding="utf-8"))
     plot_fig1_calibration_and_baselines(data)
     plot_fig2_holdout_and_ablation(data)
     plot_fig3_donor_pseudoreplication(data)
-    print(f"Saved 3 calibrated figures to {FIG_DIR}")
+    plot_fig4_full7table_and_refinement()
+    print(f"Saved 4 calibrated figures to {FIG_DIR}")
 
 
 if __name__ == "__main__":
