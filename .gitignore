@@ -16,6 +16,7 @@ venv/
 data/generated/
 data/classic/
 data/raw/
+gocam_sd/data_cache/
 outputs/
 results/
 checkpoints/
