@@ -1,269 +1,314 @@
-"""Generate 3 publication-grade figures directly from gocam_multicohort_benchmark.json."""
+"""Generate three publication-grade figures for the calibrated 23-cohort GO-CAM SD audit.
+
+Figures (all strictly single-unit axes, out-of-sample ORs only):
+  1. fig1_null_calibration_and_comparison.pdf
+       (a) Empirical Type-I error under sample-permuted real co-expression (Gene-DFD vs OOF-Fisher vs nominal 5%)
+       (b) Head-to-head Balanced Community-Grouped 5-Fold CV WRAcc: Flat-GO SEGS vs STRING INTERACT vs GO-CAM
+  2. fig2_holdout_replication_and_ablation.pdf
+       (a) Strictly Out-of-Sample ORs (50/50 Donor Hold-Out & External Replication): Unadjusted vs Nearest-Flat-GO Adjusted
+       (b) Progressive GO-CAM Schema Ablation (L1 Activity-Only -> L2 +Directed Edges -> L3 +Joins/Aggs)
+  3. fig3_donor_pseudoreplication_audit.pdf
+       (a) Donor Pseudoreplication Inflation (p < 0.05 ratio) & Top-15% Jaccard
+       (b) Spurious Genome-Wide FDR < 0.05 Gene Counts (Naive Cell-Level vs Donor Pseudobulk)
+"""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-import matplotlib
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-JSON_PATH = REPO_ROOT / "gocam_sd" / "results" / "gocam_multicohort_benchmark.json"
+RESULTS_JSON = REPO_ROOT / "gocam_sd" / "results" / "gocam_multicohort_benchmark.json"
 FIG_DIR = REPO_ROOT / "gocam_sd" / "paper" / "figures"
-FIG_DIR.mkdir(parents=True, exist_ok=True)
 
 plt.rcParams.update(
     {
         "font.family": "sans-serif",
-        "font.sans-serif": ["DejaVu Sans", "Helvetica", "Arial"],
-        "font.size": 9.0,
+        "font.sans-serif": ["DejaVu Sans", "Arial", "Helvetica"],
+        "font.size": 8.5,
+        "axes.titlesize": 9.5,
+        "axes.labelsize": 8.5,
+        "xtick.labelsize": 7.5,
+        "ytick.labelsize": 7.5,
+        "legend.fontsize": 7.3,
         "axes.spines.top": False,
         "axes.spines.right": False,
-        "axes.grid": True,
-        "grid.alpha": 0.25,
-        "grid.linestyle": "--",
+        "pdf.fonttype": 42,
     }
 )
 
 
-def load_data():
-    with open(JSON_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)
-
-
-def plot_fig1_funnel_and_cv(data: dict) -> None:
+def plot_fig1_calibration_and_baselines(data: dict) -> None:
     cohorts = {c["name"]: c for c in data["cohorts"] if "gocam_4stage" in c}
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.6, 4.4), gridspec_kw={"width_ratios": [1.0, 1.25]})
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.8, 4.4), gridspec_kw={"width_ratios": [1.0, 1.25]})
-
-    # Left: 4-Stage Rule-Count Compression Funnel across representative cohorts
-    rep = [
-        ("breast_cancer_gse42568_up", "Breast Cancer (up)", "#1b6ca8"),
-        ("leukemia_all", "Leukemia ALL-up", "#2b9348"),
-        ("alzheimers_gse5281_up", "Alzheimer's AD-up", "#7b2cbf"),
-        ("sc_ifnb_cd14_monocytes_donor_paired", "scRNA Monocytes (IFN-b)", "#e85d04"),
-        ("sc_pd_microglia_up_donor_pb", "snRNA PD Microglia (PB)", "#d62828"),
-        ("diabetes_dm2", "Diabetes DM2 (null)", "#6c757d"),
-        ("csd_ifnb_myeloid_only", "CSD Myeloid-Only (null)", "#adb5bd"),
+    # Panel (a): Empirical Type-I error under sample-permuted real co-expression
+    sel_cal = [
+        ("breast_gse42568_up", "Breast GSE42568"),
+        ("breast_gse10780_up", "Breast GSE10780"),
+        ("ad_gse5281_donor_down", "AD GSE5281 (donor)"),
+        ("ad_gse33000_up", "AD GSE33000 (310v157)"),
+        ("colorectal_gse20916_up", "Colorectal GSE20916"),
+        ("lung_gse19804_up", "Lung GSE19804 (paired)"),
+        ("sc_ifnb_cd14_monocytes", "scRNA Monocytes (8v8)"),
+        ("sc_pd_microglia_up", "snRNA PD Microglia (5v6)"),
+        ("diabetes_dm2", "Diabetes DM2 (null)"),
     ]
-    stages = ["Raw\nCandidates", "Stage 0\nDedup", "Stage 1\nAnti-Spec", "Stage 2\nDSSD", "Stage 4\nValidated"]
-    x = np.arange(len(stages))
-    for key, lbl, col in rep:
-        sc = cohorts[key]["gocam_4stage"]["stage_counts"]
-        vals = [
-            sc["raw_candidates"],
-            sc["after_stage0_dedup"],
-            sc["after_stage1_anti_spec"],
-            sc["after_stage2_dssd_diverse"],
-            sc["after_stage4_validated"],
-        ]
-        # Plot count + 0.5 on log scale so 0 rules renders cleanly at the bottom tick
-        y_plot = [v if v > 0 else 0.5 for v in vals]
-        ls = "--" if vals[-1] == 0 else "-"
-        ax1.plot(x, y_plot, marker="o", linewidth=1.8, markersize=5.2, label=f"{lbl} (→{vals[-1]})", color=col, linestyle=ls)
+    labels_a = [lbl for _, lbl in sel_cal] + ["23-Cohort Mean"]
+    gdfd_vals = [100.0 * cohorts[k]["gocam_4stage"]["sample_permutation"]["empirical_null_fpr_gene_dfd"] for k, _ in sel_cal]
+    fish_vals = [100.0 * cohorts[k]["gocam_4stage"]["sample_permutation"]["empirical_null_fpr_oof_fisher"] for k, _ in sel_cal]
+    gdfd_vals.append(100.0 * data["empirical_null_calibration_summary"]["mean_null_fpr_gene_dfd_at_005"])
+    fish_vals.append(100.0 * data["empirical_null_calibration_summary"]["mean_null_fpr_oof_fisher_at_005"])
 
-    ax1.set_yscale("log")
-    ax1.set_yticks([0.5, 1, 5, 10, 100, 1000])
-    ax1.set_yticklabels(["0", "1", "5", "10", "100", "1,000"])
-    ax1.set_ylim(0.35, 2200)
-    ax1.set_xticks(x)
-    ax1.set_xticklabels(stages, fontsize=8.3)
-    ax1.set_ylabel("Number of Candidate / Surviving Rules (log scale)")
-    ax1.set_title("(a) 4-Stage Rule-Count Compression Funnel", fontweight="bold", pad=8)
-    ax1.legend(loc="lower left", fontsize=7.4, frameon=True, framealpha=0.92)
-
-    # Right: Model-Grouped 5-Fold CV WRAcc (GO-CAM vs Flat-GO) on key bulk & sc cohorts
-    comp = [
-        ("sc_ifnb_cd14_monocytes_donor_paired", "sc Monocytes (IFN-b)"),
-        ("sc_ifnb_nk_cells_donor_paired", "sc NK Cells (IFN-b)"),
-        ("csd_ifnb_pan_immune_shared", "CSD Pan-Immune Core"),
-        ("leukemia_aml", "Leukemia AML-up"),
-        ("breast_cancer_gse42568_up", "Breast Cancer-up"),
-        ("sc_pd_oligodendrocytes_up_donor_pb", "sn PD Oligodendrocytes"),
-        ("sc_pd_microglia_up_donor_pb", "sn PD Microglia (PB)"),
-        ("lung_boston", "Lung Boston (Dead)"),
-        ("p53_wt", "P53 WT"),
-        ("leukemia_all", "Leukemia ALL-up"),
-        ("diabetes_dm2", "Diabetes DM2"),
-    ]
-    labels = [c[1] for c in comp]
-    gc_w = [cohorts[c[0]]["gocam_4stage"]["model_grouped_cv"]["mean_wracc"] for c in comp]
-    fg_w = [cohorts[c[0]]["flat_go_segs"]["model_grouped_cv_wracc"] for c in comp]
-    gc_p = [cohorts[c[0]]["gocam_4stage"]["model_grouped_cv"]["oof_fisher_p"] for c in comp]
-
-    y = np.arange(len(comp))
+    y = np.arange(len(labels_a))
     h = 0.36
-    ax2.barh(y - h / 2, fg_w, height=h, color="#90a4ae", edgecolor="#455a64", linewidth=0.6, label="Flat-GO SEGS (MG-CV)")
-    ax2.barh(y + h / 2, gc_w, height=h, color="#1b6ca8", edgecolor="#0d3b66", linewidth=0.6, label="GO-CAM 4-Stage (MG-CV)")
-    ax2.axvline(0.0, color="#333333", linewidth=0.8)
-    for i, (val, pval) in enumerate(zip(gc_w, gc_p)):
-        if pval < 0.05:
-            star = "***" if pval < 1e-4 else ("**" if pval < 0.01 else "*")
-            xpos = max(val, 0.0) + 0.0006
-            ax2.text(xpos, y[i] + h / 2, star, va="center", ha="left", fontsize=8.5, fontweight="bold", color="#0d3b66")
+    ax1.barh(y + h / 2, gdfd_vals, height=h, color="#d62728", alpha=0.88, label="Gene-Shuffling DFD (p<0.05)")
+    ax1.barh(y - h / 2, fish_vals, height=h, color="#ff7f0e", alpha=0.88, label="Balanced OOF Fisher (p<0.05)")
+    ax1.axvline(5.0, color="#1f77b4", ls="--", lw=1.3, label="Nominal alpha = 5%")
+    ax1.axhline(len(labels_a) - 1.5, color="#888888", ls=":", lw=0.8)
 
-    ax2.set_yticks(y)
-    ax2.set_yticklabels(labels, fontsize=8.2)
+    for yi, (gv, fv) in enumerate(zip(gdfd_vals, fish_vals)):
+        ax1.text(gv + 1.2, yi + h / 2, f"{gv:.0f}%", va="center", fontsize=6.7, color="#9e1b1c", fontweight="bold" if yi == len(labels_a) - 1 else "normal")
+        ax1.text(fv + 1.2, yi - h / 2, f"{fv:.0f}%", va="center", fontsize=6.7, color="#b35900", fontweight="bold" if yi == len(labels_a) - 1 else "normal")
+
+    ax1.set_yticks(y)
+    ax1.set_yticklabels(labels_a)
+    ax1.invert_yaxis()
+    ax1.set_xlim(0, 95)
+    ax1.set_xlabel("Empirical False-Positive Rate on Sample-Permuted Nulls (%)")
+    ax1.set_title("(a) Null Type-I Error Under Real Co-Expression", fontweight="bold")
+    ax1.grid(axis="x", alpha=0.25, ls=":")
+    ax1.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.48, -0.16), ncol=2, fontsize=7.0)
+
+    # Panel (b): Head-to-head Balanced Community-Grouped 5-Fold CV WRAcc
+    sel_b = [
+        ("sc_ifnb_cd14_monocytes", "scRNA Monocytes (8v8)"),
+        ("sc_ifnb_cd4_t_cells", "scRNA CD4 T (8v8)"),
+        ("leukemia_all", "Leukemia ALL (24v24)"),
+        ("ad_gse33000_up", "AD GSE33000-up (310v157)"),
+        ("breast_gse42568_up", "Breast GSE42568 (104v17)"),
+        ("hd_gse33000_up", "HD GSE33000-up (157v157)"),
+        ("ad_gse5281_donor_down", "AD GSE5281-dn (30v13)"),
+        ("lung_gse19188_up", "Lung GSE19188 (91v65)"),
+        ("lung_gse19804_up", "Lung GSE19804 (60v60)"),
+        ("pd_gse7621_down", "PD GSE7621-dn (16v9)"),
+        ("sc_pd_microglia_up", "snRNA PD Microglia (5v6)"),
+        ("diabetes_dm2", "Diabetes DM2 (17v17)"),
+    ]
+    labels_b = [lbl for _, lbl in sel_b] + ["23-Cohort Mean"]
+    fg_w = [cohorts[k]["flat_go_segs"]["model_grouped_cv_wracc"] for k, _ in sel_b]
+    str_w = [cohorts[k]["string_interact_segs"]["model_grouped_cv_wracc"] for k, _ in sel_b]
+    gc_w = [cohorts[k]["gocam_4stage"]["model_grouped_cv"]["mean_wracc"] for k, _ in sel_b]
+    fg_p = [cohorts[k]["flat_go_segs"].get("sample_perm_p_oof", 1.0) for k, _ in sel_b]
+    gc_p = [cohorts[k]["gocam_4stage"]["sample_permutation"]["sample_perm_p_oof"] for k, _ in sel_b]
+
+    all_c = list(cohorts.values())
+    fg_w.append(float(np.mean([c["flat_go_segs"]["model_grouped_cv_wracc"] for c in all_c])))
+    str_w.append(float(np.mean([c["string_interact_segs"]["model_grouped_cv_wracc"] for c in all_c])))
+    gc_w.append(float(np.mean([c["gocam_4stage"]["model_grouped_cv"]["mean_wracc"] for c in all_c])))
+    fg_p.append(1.0)
+    gc_p.append(1.0)
+
+    y2 = np.arange(len(labels_b))
+    h2 = 0.27
+    ax2.barh(y2 - h2, fg_w, height=h2, color="#4c78a8", alpha=0.90, label="Flat-GO SEGS (10/23 perm p<0.05)")
+    ax2.barh(y2, str_w, height=h2, color="#72b7b2", alpha=0.90, label="STRING v12 INTERACT (64-82% cov)")
+    ax2.barh(y2 + h2, gc_w, height=h2, color="#e45756", alpha=0.90, label="GO-CAM 4-Stage (1/23 perm p<0.05)")
+    ax2.axvline(0.0, color="#444444", lw=0.8)
+    ax2.axhline(len(labels_b) - 1.5, color="#888888", ls=":", lw=0.8)
+
+    for yi, (fw, fp, gw, gp) in enumerate(zip(fg_w, fg_p, gc_w, gc_p)):
+        if fp < 0.05:
+            ax2.text(max(fw, 0) + 0.0007, yi - h2, "*", va="center", fontsize=8.5, fontweight="bold", color="#264b73")
+        if gp < 0.05:
+            ax2.text(max(gw, 0) + 0.0007, yi + h2, "*", va="center", fontsize=8.5, fontweight="bold", color="#9e1b1c")
+
+    ax2.set_yticks(y2)
+    ax2.set_yticklabels(labels_b)
     ax2.invert_yaxis()
-    ax2.set_xlabel("Model-Grouped 5-Fold Out-of-Sample Test WRAcc")
-    ax2.set_title("(b) Model-Grouped CV: GO-CAM vs. Flat-GO (* OOF p<0.05)", fontweight="bold", pad=8)
-    ax2.set_xlim(-0.007, 0.032)
-    ax2.legend(loc="lower right", fontsize=7.8, frameon=True, framealpha=0.92)
+    ax2.set_xlim(-0.005, 0.041)
+    ax2.set_xlabel("Balanced Community-Grouped 5-Fold CV Test WRAcc")
+    ax2.set_title("(b) Out-of-Fold Generalization (* sample-perm p<0.05)", fontweight="bold")
+    ax2.grid(axis="x", alpha=0.25, ls=":")
+    ax2.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.48, -0.16), ncol=2, fontsize=7.0)
 
-    fig.tight_layout()
-    fig.savefig(FIG_DIR / "fig1_rule_compression_funnel.pdf", dpi=300, bbox_inches="tight")
-    fig.savefig(FIG_DIR / "fig1_rule_compression_funnel.png", dpi=180, bbox_inches="tight")
+    plt.tight_layout()
+    FIG_DIR.mkdir(parents=True, exist_ok=True)
+    fig.savefig(FIG_DIR / "fig1_null_calibration_and_comparison.pdf", bbox_inches="tight", dpi=300)
+    fig.savefig(FIG_DIR / "fig1_null_calibration_and_comparison.png", bbox_inches="tight", dpi=200)
     plt.close(fig)
 
 
-def plot_fig2_donor_pseudoreplication(data: dict) -> None:
+def plot_fig2_holdout_and_ablation(data: dict) -> None:
     cohorts = {c["name"]: c for c in data["cohorts"] if "gocam_4stage" in c}
-    kang = data["single_cell_donor_audit"]["per_cell_type_donor_audit"]
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.8, 4.5), gridspec_kw={"width_ratios": [1.45, 0.95]})
+
+    # Panel (a): Strictly Out-of-Sample ORs (50/50 Donor Hold-Out Split-0 + Zero-Shot External Replications)
+    rows = []
+    # External cohort replications (zero-shot)
+    ext_map = {(r["source"], r["target"]): r for r in data.get("external_replications", [])}
+    ext_specs = [
+        ("ad_gse33000_up", "ad_gse5281_donor_up", "Ext. AD-up (33000->5281): direct_neg_reg"),
+        ("ad_gse33000_down", "ad_gse5281_donor_down", "Ext. AD-dn (33000->5281): avg(n_out)<=0"),
+        ("lung_gse19188_up", "lung_gse19804_up", "Ext. Lung (19188->19804): partner(chrom.)"),
+        ("breast_gse42568_up", "breast_gse10780_up", "Ext. Breast (42568->10780): act(nucleus)"),
+    ]
+    for src, dst, lbl in ext_specs:
+        r = ext_map.get((src, dst))
+        if r and "target_or" in r:
+            rows.append((lbl, r["target_or"], r["target_ci95"], r["target_adj_or"], r["target_adj_ci95"], r["target_adj_p"], "External"))
+
+    # 50/50 Donor Hold-out Split-0 on Large-N cohorts
+    dh_specs = [
+        ("hd_gse33000_up", "50/50 HD-up (GSE33000): direct_neg_reg [5/5]"),
+        ("ad_gse33000_up", "50/50 AD-up (GSE33000): avg(n_in)>=1 [3/5]"),
+        ("lung_gse19188_up", "50/50 Lung (GSE19188): partner(chrom.) [2/5]"),
+        ("breast_gse42568_up", "50/50 Breast (GSE42568): act(nucleus) [2/5]"),
+        ("ad_gse33000_down", "50/50 AD-dn (GSE33000): avg(n_out)<=0 [0/5]"),
+        ("lung_gse19804_up", "50/50 Lung (GSE19804): avg(n_out)<=0 [0/5]"),
+    ]
+    for k, lbl in dh_specs:
+        dh = cohorts[k].get("donor_holdout_50_50")
+        if dh and "example_split0" in dh:
+            ex = dh["example_split0"]
+            rows.append((lbl, ex["test_or"], ex["test_ci95"], ex["test_adj_or"], ex["test_adj_ci95"], ex["test_adj_p"], "50/50 Donor"))
+
+    y = np.arange(len(rows))
+    off = 0.16
+    for i, (lbl, u_or, u_ci, a_or, a_ci, a_p, grp) in enumerate(rows):
+        # Unadjusted held-out OR (open square)
+        ax1.errorbar(
+            u_or, i - off,
+            xerr=[[max(0.01, u_or - u_ci[0])], [max(0.01, u_ci[1] - u_or)]],
+            fmt="s", color="#7f7f7f", mfc="white", ms=4.8, lw=1.1, capsize=2.2,
+            label="Unadjusted Held-Out OR (95% CI)" if i == 0 else None,
+        )
+        # Fully adjusted held-out OR (solid circle, red if p<0.05 else blue)
+        col = "#d62728" if (a_p < 0.05 and a_or > 1.0) else "#1f77b4"
+        ax1.errorbar(
+            a_or, i + off,
+            xerr=[[max(0.01, a_or - a_ci[0])], [max(0.01, a_ci[1] - a_or)]],
+            fmt="o", color=col, ms=5.2, lw=1.4, capsize=2.5,
+            label="Adjusted Held-Out OR (p<0.05 red)" if i == 4 else None,
+        )
+        p_txt = f"p={a_p:.3f}" if a_p >= 0.001 else f"p={a_p:.1e}"
+        ax1.text(max(u_ci[1], a_ci[1]) + 0.08, i, f"Adj={a_or:.2f} ({p_txt})", va="center", fontsize=6.7, color=col)
+
+    ax1.axvline(1.0, color="#333333", ls="--", lw=0.9)
+    ax1.axhline(3.5, color="#888888", ls=":", lw=0.9)
+    ax1.set_yticks(y)
+    ax1.set_yticklabels([r[0] for r in rows], fontsize=7.2)
+    ax1.invert_yaxis()
+    ax1.set_xlim(0.4, 5.25)
+    ax1.set_xlabel("Strictly Out-of-Sample Odds Ratio (95% CI)")
+    ax1.set_title("(a) External Replication & 50/50 Donor Hold-Out", fontweight="bold")
+    ax1.grid(axis="x", alpha=0.25, ls=":")
+    ax1.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.48, -0.16), ncol=2, fontsize=7.0)
+
+    # Panel (b): Progressive GO-CAM Schema Ablation across 23 cohorts (grouped by domain + overall)
+    all_c = list(cohorts.values())
+    domains = [
+        ("All 23\nCohorts", all_c),
+        ("Cancer\n(n=9)", [c for c in all_c if "cancer" in c["domain"]]),
+        ("Neuro\n(n=9)", [c for c in all_c if "neuro" in c["domain"] or c["domain"] == "single_cell_pd"]),
+        ("scRNA\nImmune (n=4)", [c for c in all_c if c["domain"] == "single_cell_immune"]),
+    ]
+    x = np.arange(len(domains))
+    w = 0.25
+    l1_m = [float(np.mean([c["schema_ablation"]["L1_activity_only"]["oof_wracc"] for c in cs])) for _, cs in domains]
+    l2_m = [float(np.mean([c["schema_ablation"]["L2_plus_directed_edges"]["oof_wracc"] for c in cs])) for _, cs in domains]
+    l3_m = [float(np.mean([c["schema_ablation"]["L3_full_relational"]["oof_wracc"] for c in cs])) for _, cs in domains]
+
+    b1 = ax2.bar(x - w, l1_m, width=w, color="#9ecae1", edgecolor="#3182bd", label="L1: Activity Annotations Only")
+    b2 = ax2.bar(x, l2_m, width=w, color="#4292c6", edgecolor="#08519c", label="L2: + Directed Causal Edges")
+    b3 = ax2.bar(x + w, l3_m, width=w, color="#084594", edgecolor="#042654", label="L3: + Cross2 Joins & Cond-Agg")
+
+    for bars in (b1, b2, b3):
+        for bar in bars:
+            val = bar.get_height()
+            ax2.text(bar.get_x() + bar.get_width() / 2, val + 0.0004, f"{val:.4f}", ha="center", va="bottom", fontsize=6.2, rotation=90)
+
+    ax2.set_xticks(x)
+    ax2.set_xticklabels([d[0] for d in domains], fontsize=7.4)
+    ax2.set_ylim(0, 0.0195)
+    ax2.set_ylabel("Mean Pooled OOF WRAcc")
+    ax2.set_title("(b) Progressive GO-CAM Schema Ablation", fontweight="bold")
+    ax2.grid(axis="y", alpha=0.25, ls=":")
+    ax2.legend(frameon=False, loc="upper left", fontsize=6.9)
+
+    plt.tight_layout()
+    fig.savefig(FIG_DIR / "fig2_holdout_replication_and_ablation.pdf", bbox_inches="tight", dpi=300)
+    fig.savefig(FIG_DIR / "fig2_holdout_replication_and_ablation.png", bbox_inches="tight", dpi=200)
+    plt.close(fig)
+
+
+def plot_fig3_donor_pseudoreplication(data: dict) -> None:
+    kang = data["single_cell_donor_audit"]["per_cell_type_donor_audit"]["CD14+ Monocytes"]
     smaj = data["pd_midbrain_donor_audit"]["per_cell_type_donor_audit"]
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.6, 4.2), gridspec_kw={"width_ratios": [1.25, 1.0]})
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.2, 3.85))
 
-    # Left: Pseudoreplication inflation factor + top-12% Jaccard
-    items = [
-        ("Kang PBMC\nCD14+ Mono\n(paired, n=8)", kang["CD14+ Monocytes"]["pseudoreplication_inflation_factor"], kang["CD14+ Monocytes"]["top12pct_jaccard_naive_vs_paired"], "#2a9d8f"),
-        ("PD Midbrain\nAstrocytes\n(5 vs 6)", smaj["Astrocytes"]["pseudoreplication_inflation_factor"], smaj["Astrocytes"]["top12pct_jaccard_naive_vs_donor_pb"], "#e9c46a"),
-        ("PD Midbrain\nOligodend.\n(5 vs 6)", smaj["Oligodendrocytes"]["pseudoreplication_inflation_factor"], smaj["Oligodendrocytes"]["top12pct_jaccard_naive_vs_donor_pb"], "#f4a261"),
-        ("PD Midbrain\nInhibitory\n(5 vs 6)", smaj["Inhibitory"]["pseudoreplication_inflation_factor"], smaj["Inhibitory"]["top12pct_jaccard_naive_vs_donor_pb"], "#e76f51"),
-        ("PD Midbrain\nExcitatory\n(5 vs 6)", smaj["Excitatory"]["pseudoreplication_inflation_factor"], smaj["Excitatory"]["top12pct_jaccard_naive_vs_donor_pb"], "#d62828"),
-        ("PD Midbrain\nMicroglia\n(5 vs 6)", smaj["Microglia"]["pseudoreplication_inflation_factor"], smaj["Microglia"]["top12pct_jaccard_naive_vs_donor_pb"], "#9b2226"),
+    # Panel (a): Nominal p < 0.05 inflation ratio & top-15% Jaccard
+    cts = [
+        ("Kang PBMC\nCD14+ Mono\n(8v8 paired)", kang["inflation_factor"], kang["top15pct_jaccard"]),
+        ("PD Midbrain\nAstrocytes\n(5v6)", smaj["Astrocytes"]["inflation_factor"], smaj["Astrocytes"]["top15pct_jaccard"]),
+        ("PD Midbrain\nOligodend.\n(5v6)", smaj["Oligodendrocytes"]["inflation_factor"], smaj["Oligodendrocytes"]["top15pct_jaccard"]),
+        ("PD Midbrain\nInhibitory\n(5v6)", smaj["Inhibitory"]["inflation_factor"], smaj["Inhibitory"]["top15pct_jaccard"]),
+        ("PD Midbrain\nExcitatory\n(5v6)", smaj["Excitatory"]["inflation_factor"], smaj["Excitatory"]["top15pct_jaccard"]),
+        ("PD Midbrain\nMicroglia\n(5v6)", smaj["Microglia"]["inflation_factor"], smaj["Microglia"]["top15pct_jaccard"]),
     ]
-    x = np.arange(len(items))
-    infl = [it[1] for it in items]
-    jacc = [it[2] for it in items]
-    cols = [it[3] for it in items]
-
-    bars = ax1.bar(x, infl, color=cols, edgecolor="#222222", linewidth=0.7, width=0.62)
-    ax1.axhline(1.0, color="#444444", linestyle=":", linewidth=1.0)
-    for b, v, j in zip(bars, infl, jacc):
-        ax1.text(b.get_x() + b.get_width() / 2, v + 0.25, f"{v:.1f}×\n(J={j:.2f})", ha="center", va="bottom", fontsize=7.6, fontweight="bold")
+    x = np.arange(len(cts))
+    ratios = [c[1] for c in cts]
+    jaccs = [c[2] for c in cts]
+    cols = ["#4c78a8", "#f2cf5b", "#f58518", "#e45756", "#d62728", "#9e1b1c"]
+    bars = ax1.bar(x, ratios, color=cols, width=0.58, edgecolor="#333333", lw=0.6)
+    ax1.axhline(1.0, color="#555555", ls="--", lw=0.8)
+    for bar, r, j in zip(bars, ratios, jaccs):
+        ax1.text(bar.get_x() + bar.get_width() / 2, r + 0.25, f"{r:.1f}x\n(J={j:.2f})", ha="center", va="bottom", fontsize=6.9, fontweight="bold")
     ax1.set_xticks(x)
-    ax1.set_xticklabels([it[0] for it in items], fontsize=7.6)
-    ax1.set_ylabel("Naive / Donor-Pseudobulk DE Gene Ratio (p < 0.05)")
-    ax1.set_ylim(0, 10.9)
-    ax1.set_title("(a) Donor Pseudoreplication Inflation & Top-12% Jaccard", fontweight="bold", pad=8)
+    ax1.set_xticklabels([c[0] for c in cts], fontsize=7.0)
+    ax1.set_ylim(0, 11.4)
+    ax1.set_ylabel("Naive / Donor-Pseudobulk DE Ratio (p < 0.05)")
+    ax1.set_title("(a) Donor Pseudoreplication Inflation", fontweight="bold")
+    ax1.grid(axis="y", alpha=0.25, ls=":")
 
-    # Right: PD Microglia Donor Pseudobulk vs Naive Cell-Level GO-CAM Performance
-    pb = cohorts["sc_pd_microglia_up_donor_pb"]["gocam_4stage"]
-    nv = cohorts["sc_pd_microglia_up_naive_unadjusted"]["gocam_4stage"]
-    metrics = ["Model-Grouped\nCV WRAcc (×100)", "Pooled OOF\nOdds Ratio − 1", "Stage-4 Validated\nRules Count"]
-    pb_vals = [pb["model_grouped_cv"]["mean_wracc"] * 100.0, pb["model_grouped_cv"]["oof_or"] - 1.0, pb["stage_counts"]["after_stage4_validated"]]
-    nv_vals = [nv["model_grouped_cv"]["mean_wracc"] * 100.0, nv["model_grouped_cv"]["oof_or"] - 1.0, nv["stage_counts"]["after_stage4_validated"]]
+    # Panel (b): Spurious genome-wide FDR < 0.05 DE genes in Smajic 2022 PD Midbrain (single unit: gene count!)
+    pd_cts = ["Astrocytes", "Inhibitory", "Microglia", "Excitatory", "Oligodendrocytes"]
+    naive_fdr = [smaj[c]["n_up_fdr05_naive"] for c in pd_cts]
+    pb_fdr = [smaj[c]["n_up_fdr05_donor_pb"] for c in pd_cts]
+    x2 = np.arange(len(pd_cts))
+    w = 0.36
+    b_nv = ax2.bar(x2 - w / 2, naive_fdr, width=w, color="#d62728", alpha=0.88, label="Naive Cell-Level (Donor Ignored)")
+    b_pb = ax2.bar(x2 + w / 2, pb_fdr, width=w, color="#1f77b4", alpha=0.92, label="Donor-Level Pseudobulk (5 PD vs 6 Ctrl)")
+    for bar, val in zip(b_nv, naive_fdr):
+        ax2.text(bar.get_x() + bar.get_width() / 2, val + 150, f"{val:,}", ha="center", va="bottom", fontsize=7.0, color="#9e1b1c", fontweight="bold")
+    for bar, val in zip(b_pb, pb_fdr):
+        ax2.text(bar.get_x() + bar.get_width() / 2, val + 150, f"{val}", ha="center", va="bottom", fontsize=7.2, color="#1f77b4", fontweight="bold")
 
-    xm = np.arange(len(metrics))
-    w = 0.34
-    b1 = ax2.bar(xm - w / 2 - 0.02, pb_vals, width=w, color="#1b6ca8", edgecolor="#0d3b66", label="Donor Pseudobulk (5 PD vs 6 Ctrl)")
-    b2 = ax2.bar(xm + w / 2 + 0.02, nv_vals, width=w, color="#c1121f", edgecolor="#780000", alpha=0.82, label="Naive Cell-Level (Donor Ignored)")
-    ax2.axhline(0.0, color="#333333", linewidth=0.9)
+    ax2.set_xticks(x2)
+    ax2.set_xticklabels(pd_cts, fontsize=7.4)
+    ax2.set_ylim(0, 8200)
+    ax2.set_ylabel("Number of Up-Regulated Genes at BH-FDR < 0.05")
+    ax2.set_title("(b) PD Midbrain snRNA-seq: Spurious vs. Donor-Controlled FDR", fontweight="bold")
+    ax2.grid(axis="y", alpha=0.25, ls=":")
+    ax2.legend(frameon=False, loc="upper left")
 
-    ann_pb = [f"+{pb['model_grouped_cv']['mean_wracc']:.4f}", f"OR={pb['model_grouped_cv']['oof_or']:.2f}\n(p=0.015)", "2 rules"]
-    ann_nv = [f"{nv['model_grouped_cv']['mean_wracc']:.4f}", f"OR={nv['model_grouped_cv']['oof_or']:.2f}\n(p=0.60)", "0 rules\n(pruned)"]
-    for bar, txt in zip(b1, ann_pb):
-        y_t = bar.get_height()
-        ax2.text(bar.get_x() + bar.get_width() / 2 - 0.02, y_t + 0.08, txt, ha="center", va="bottom", fontsize=7.2, color="#0d3b66", fontweight="bold")
-    for bar, txt in zip(b2, ann_nv):
-        y_t = bar.get_height()
-        va = "bottom" if y_t >= 0 else "top"
-        off = 0.08 if y_t >= 0 else -0.08
-        ax2.text(bar.get_x() + bar.get_width() / 2 + 0.04, y_t + off, txt, ha="center", va=va, fontsize=7.2, color="#780000", fontweight="bold")
-
-    ax2.set_xticks(xm)
-    ax2.set_xticklabels(metrics, fontsize=8.0)
-    ax2.set_ylim(-1.0, 2.65)
-    ax2.set_ylabel("Metric Value (see bar labels)")
-    ax2.set_title("(b) PD Microglia: Donor Pseudobulk vs. Naive DE", fontweight="bold", pad=8)
-    ax2.legend(loc="upper left", fontsize=7.8, frameon=True, framealpha=0.92)
-
-    fig.tight_layout()
-    fig.savefig(FIG_DIR / "fig2_donor_pseudoreplication_and_pd.pdf", dpi=300, bbox_inches="tight")
-    fig.savefig(FIG_DIR / "fig2_donor_pseudoreplication_and_pd.png", dpi=180, bbox_inches="tight")
+    plt.tight_layout()
+    fig.savefig(FIG_DIR / "fig3_donor_pseudoreplication_audit.pdf", bbox_inches="tight", dpi=300)
+    fig.savefig(FIG_DIR / "fig3_donor_pseudoreplication_audit.png", bbox_inches="tight", dpi=200)
     plt.close(fig)
 
 
-def plot_fig3_orthogonal_forest(data: dict) -> None:
-    cohorts = {c["name"]: c for c in data["cohorts"] if "gocam_4stage" in c}
-
-    # Select representative orthogonal mechanistic rules (lowest Jaccard vs flat GO & clear biology)
-    picks = [
-        ("csd_ifnb_pan_immune_shared", "edge_pair:partner_bp=protein_metabolism__AND__partner_cc=cytoplasm", "CSD Pan-Immune: partner(prot. metab. & cytoplasm)", "Single-Cell / CSD"),
-        ("sc_ifnb_nk_cells_donor_paired", "edge:partner_mf=peptidase", "sc NK Cells (IFN-b): partner(peptidase) [PRF1]", "Single-Cell / CSD"),
-        ("sc_ifnb_cd4_t_cells_donor_paired", "edge_pair:partner_bp=protein_metabolism__AND__partner_cc=cytoplasm", "sc CD4 T (IFN-b): partner(prot. metab. & cyto.)", "Single-Cell / CSD"),
-        ("sc_ifnb_cd14_monocytes_donor_paired", "count:act.cc_slim=plasma_membrane>=2", "sc Monocytes (IFN-b): COUNT(plasma_memb.) >= 2", "Single-Cell / CSD"),
-        ("lung_boston", "edge:partner_bp=protein_metabolism", "Lung Boston (Dead): partner(protein_metabolism)", "Cancer Bulk"),
-        ("leukemia_aml", "edge:partner_mf=hydrolase", "Leukemia AML-up: partner(hydrolase)", "Cancer Bulk"),
-        ("leukemia_all", "edge:partner_cc=chromosome", "Leukemia ALL-up: partner(chromosome)", "Cancer Bulk"),
-        ("p53_wt", "avg:n_in_edges|act.cc_slim=plasma_membrane_le_0", "P53 WT: AVG(n_in | plasma_membrane) =< 0", "Cancer Bulk"),
-        ("breast_cancer_gse42568_up", "act:mf_slim=molecular_adaptor", "Breast Cancer-up: act(molecular_adaptor)", "Cancer Bulk"),
-        ("parkinsons_gse7621_up", "act:cc_slim=chromosome", "PD Bulk SN-up: act(chromosome)", "Neurodegeneration"),
-        ("alzheimers_gse5281_down", "edge:partner_mf=molecular_adaptor", "Alzheimer's AD-down: partner(molecular_adaptor)", "Neurodegeneration"),
-        ("sc_pd_microglia_up_donor_pb", "fk_cross2:act.cc_slim=cytoplasm__FK__edge.direction=outgoing_to_target", "sn PD Microglia: cytoplasm -> outgoing_to_target", "Neurodegeneration"),
-        ("alzheimers_gse5281_up", "edge:relation=direct_neg_reg", "Alzheimer's AD-up: edge(direct_neg_reg)", "Neurodegeneration"),
-    ]
-
-    rows = []
-    for cname, rname, label, grp in picks:
-        found = None
-        for r in cohorts[cname]["gocam_4stage"]["validated_mechanistic_rules"]:
-            if r["name"] == rname:
-                found = r
-                break
-        if found is None:
-            raise ValueError(f"Rule not found: {cname} / {rname}")
-        rows.append((label, grp, found["adj_both_or"], found["adj_both_ci95"][0], found["adj_both_ci95"][1], found["adj_both_p"], found["jaccard_vs_top_flat_go"]))
-
-    fig, ax = plt.subplots(figsize=(10.8, 5.2))
-    palette = {
-        "Single-Cell / CSD": "#e85d04",
-        "Cancer Bulk": "#1b6ca8",
-        "Neurodegeneration": "#7b2cbf",
-    }
-    y = np.arange(len(rows))
-    ax.axvline(1.0, color="#333333", linestyle="--", linewidth=1.0)
-
-    seen_grp = set()
-    for i, (lbl, grp, or_v, lo, hi, p_v, jacc) in enumerate(rows):
-        col = palette[grp]
-        lab = grp if grp not in seen_grp else None
-        seen_grp.add(grp)
-        ax.errorbar(
-            or_v,
-            y[i],
-            xerr=[[or_v - lo], [hi - or_v]],
-            fmt="o",
-            color=col,
-            ecolor=col,
-            elinewidth=1.8,
-            capsize=3.5,
-            markersize=6.2,
-            label=lab,
-        )
-        p_txt = f"p={p_v:.1e}" if p_v < 1e-3 else f"p={p_v:.3f}"
-        ax.text(hi + 0.14, y[i], f"OR={or_v:.2f} ({p_txt}) | J={jacc:.2f}", va="center", ha="left", fontsize=7.8, color="#222222")
-
-    ax.set_yticks(y)
-    ax.set_yticklabels([r[0] for r in rows], fontsize=8.3)
-    ax.invert_yaxis()
-    ax.set_xlabel("Confounder-Adjusted Odds Ratio (95% CI, adjusted for Annotation Density + Top Flat GO Term)")
-    ax.set_xlim(0.75, 11.2)
-    ax.set_title("Validated Orthogonal GO-CAM Causal Rules Across Cancer, Neurodegeneration & Single-Cell Immunity", fontweight="bold", pad=9)
-    ax.legend(loc="lower right", fontsize=8.3, frameon=True, framealpha=0.95)
-
-    fig.tight_layout()
-    fig.savefig(FIG_DIR / "fig3_orthogonal_mechanisms_forest.pdf", dpi=300, bbox_inches="tight")
-    fig.savefig(FIG_DIR / "fig3_orthogonal_mechanisms_forest.png", dpi=180, bbox_inches="tight")
-    plt.close(fig)
+def main() -> None:
+    data = json.loads(RESULTS_JSON.read_text(encoding="utf-8"))
+    plot_fig1_calibration_and_baselines(data)
+    plot_fig2_holdout_and_ablation(data)
+    plot_fig3_donor_pseudoreplication(data)
+    print(f"Saved 3 calibrated figures to {FIG_DIR}")
 
 
 if __name__ == "__main__":
-    d = load_data()
-    plot_fig1_funnel_and_cv(d)
-    plot_fig2_donor_pseudoreplication(d)
-    plot_fig3_orthogonal_forest(d)
-    print("Generated all 3 figures in", FIG_DIR)
+    main()

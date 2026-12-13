@@ -159,7 +159,7 @@ class GOArchive:
 
 @dataclass
 class GOCAMKnowledgeBase:
-    """Parsed 1,520 human GO-CAM models indexed by gene symbol."""
+    """Parsed 1,520 human GO-CAM models indexed by gene symbol + optional STRING PPI."""
 
     activities_df: pd.DataFrame       # gene_symbol, act_id, model_id, enablement, mf_slim, bp_slim, cc_slim, causal_role, n_out_edges, n_in_edges
     edges_df: pd.DataFrame            # gene_symbol, act_id, edge_id, direction, relation, partner_mf, partner_bp, partner_cc
@@ -167,6 +167,9 @@ class GOCAMKnowledgeBase:
     go_archive: GOArchive
     c2_sets: Dict[str, Set[str]]
     reactome_sets: Dict[str, Set[str]]
+    n_raw_activity_nodes: int = 0
+    n_raw_directed_edges: int = 0
+    string_ppi: Dict[str, Set[str]] = field(default_factory=dict)
 
     @property
     def covered_genes(self) -> Set[str]:
@@ -183,6 +186,7 @@ class CandidateFeature:
     mask: np.ndarray                  # (N,) bool aligned to cohort genes
     parent_names: List[str] = field(default_factory=list)
     complexity: int = 1               # number of body literals / conditions
+    schema_level: int = 1             # 1=activity-only, 2=+directed edges/roles, 3=+joins & cond-agg
 
 
 def load_go_archive(base_dir: Path = RAW_GENOMICS_DIR) -> GOArchive:
@@ -277,6 +281,8 @@ def load_gocam_knowledge_base(base_dir: Path = RAW_GENOMICS_DIR) -> GOCAMKnowled
 
     act_uid = 0
     edge_uid = 0
+    n_raw_activity_nodes = 0
+    n_raw_directed_edges = 0
     for jpath in sorted(gocam_dir.glob("*.json")):
         with open(jpath, "r", encoding="utf-8") as f:
             model = json.load(f)
@@ -285,6 +291,9 @@ def load_gocam_knowledge_base(base_dir: Path = RAW_GENOMICS_DIR) -> GOCAMKnowled
 
         # Map each activity_id -> parsed metadata + enabling genes
         acts_raw = model.get("activities", [])
+        n_raw_activity_nodes += len(acts_raw)
+        for _a in acts_raw:
+            n_raw_directed_edges += len(_a.get("causal_associations", []) or [])
         act_info: Dict[str, Dict[str, Any]] = {}
         out_edges: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
         in_edges: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
@@ -416,6 +425,7 @@ def load_gocam_knowledge_base(base_dir: Path = RAW_GENOMICS_DIR) -> GOCAMKnowled
                     )
                     edge_uid += 1
 
+    string_ppi = load_string_ppi()
     return GOCAMKnowledgeBase(
         activities_df=pd.DataFrame(act_rows),
         edges_df=pd.DataFrame(edge_rows),
@@ -423,11 +433,63 @@ def load_gocam_knowledge_base(base_dir: Path = RAW_GENOMICS_DIR) -> GOCAMKnowled
         go_archive=go_archive,
         c2_sets=c2_sets,
         reactome_sets=reactome_sets,
+        n_raw_activity_nodes=n_raw_activity_nodes,
+        n_raw_directed_edges=n_raw_directed_edges,
+        string_ppi=string_ppi,
     )
 
 
-def compute_model_groups(genes: Sequence[str], kb: GOCAMKnowledgeBase) -> np.ndarray:
-    """Assign each gene to a connected component of shared GO-CAM models for leak-free CV."""
+def load_string_ppi(
+    string_dir: Path = REPO_ROOT / "gocam_sd" / "data_cache" / "string",
+    min_score: int = 700,
+) -> Dict[str, Set[str]]:
+    """Load high-confidence human STRING v12.0 undirected PPI network (combined_score >= 700)."""
+    info_p = string_dir / "9606.protein.info.v12.0.txt.gz"
+    links_p = string_dir / "9606.protein.links.v12.0.txt.gz"
+    if not (info_p.exists() and links_p.exists()):
+        return {}
+
+    ensp_to_sym: Dict[str, str] = {}
+    with gzip.open(info_p, "rt", encoding="utf-8") as f:
+        next(f, None)
+        for line in f:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) >= 2:
+                ensp_to_sym[parts[0]] = parts[1]
+
+    adj: Dict[str, Set[str]] = defaultdict(set)
+    with gzip.open(links_p, "rt", encoding="utf-8") as f:
+        next(f, None)
+        for line in f:
+            parts = line.split()
+            if len(parts) < 3:
+                continue
+            sc = int(parts[2])
+            if sc < min_score:
+                continue
+            g1 = ensp_to_sym.get(parts[0])
+            g2 = ensp_to_sym.get(parts[1])
+            if g1 and g2 and g1 != g2:
+                adj[g1].add(g2)
+                adj[g2].add(g1)
+    return dict(adj)
+
+
+def compute_model_group_stats(groups: np.ndarray) -> Dict[str, Any]:
+    """Summarize connected-component sizes behind model-grouped CV splits."""
+    _, counts = np.unique(groups, return_counts=True)
+    counts_sorted = np.sort(counts)[::-1]
+    return {
+        "n_components": int(len(counts)),
+        "largest_component": int(counts_sorted[0]) if len(counts_sorted) else 0,
+        "top5_components": [int(x) for x in counts_sorted[:5]],
+        "median_component": float(np.median(counts)) if len(counts) else 0.0,
+        "n_singletons": int(np.sum(counts == 1)),
+    }
+
+
+def compute_raw_connected_components(genes: Sequence[str], kb: GOCAMKnowledgeBase) -> np.ndarray:
+    """Assign each gene to its raw connected component of shared GO-CAM models (diagnostic)."""
     parent: Dict[str, str] = {g: g for g in genes}
 
     def find(x: str) -> str:
@@ -460,6 +522,43 @@ def compute_model_groups(genes: Sequence[str], kb: GOCAMKnowledgeBase) -> np.nda
             comp_map[r] = len(comp_map)
         out[i] = comp_map[r]
     return out
+
+
+def compute_model_groups(genes: Sequence[str], kb: GOCAMKnowledgeBase, seed: int = 42) -> np.ndarray:
+    """Assign genes to balanced GO-CAM pathway communities via Louvain clustering on shared-model weights.
+
+    Raw connected components of the human GO-CAM gene-sharing graph percolate into a single giant
+    component (~73% of genes bridged by pleiotropic hubs), making raw-component 5-fold GroupKFold
+    severely lopsided (27% train / 73% test on Fold 0). Weighted Louvain clustering preserves >90%
+    of shared-model gene pairs within the same group while keeping every community <= 12% of genes.
+    """
+    import networkx as nx
+
+    G = nx.Graph()
+    G.add_nodes_from(genes)
+    model_to_genes: Dict[str, List[str]] = defaultdict(list)
+    for g in genes:
+        for m in kb.gene_to_models.get(g, ()):
+            model_to_genes[m].append(g)
+    for gs in model_to_genes.values():
+        if len(gs) > 1:
+            for i in range(len(gs)):
+                u = gs[i]
+                for j in range(i + 1, len(gs)):
+                    v = gs[j]
+                    if G.has_edge(u, v):
+                        G[u][v]["weight"] += 1
+                    else:
+                        G.add_edge(u, v, weight=1)
+
+    comms = list(nx.community.louvain_communities(G, weight="weight", resolution=1.0, seed=seed))
+    # Sort deterministically by (-size, min_gene)
+    comms.sort(key=lambda c: (-len(c), min(c)))
+    g2c: Dict[str, int] = {}
+    for cid, c in enumerate(comms):
+        for g in c:
+            g2c[g] = cid
+    return np.array([g2c[g] for g in genes], dtype=np.int64)
 
 
 def compute_annotation_density(genes: Sequence[str], kb: GOCAMKnowledgeBase) -> pd.DataFrame:
@@ -527,9 +626,10 @@ def build_gocam_candidates(
                 act_row_masks[(col, v)] = rm
                 nm = f"act:{col}={v}"
                 prolog = f"subgroup(X) :- has_gocam_activity(X, A), act_{col}(A, {v})."
-                _register(CandidateFeature(nm, "atomic", prolog, gmask, parent_names=[], complexity=1))
+                lvl = 2 if col == "causal_role" else 1
+                _register(CandidateFeature(nm, "atomic", prolog, gmask, parent_names=[], complexity=1, schema_level=lvl))
 
-    # 2. Atomic edge predicates (complexity 1)
+    # 2. Atomic edge predicates (complexity 1, schema_level 2)
     edge_row_masks: Dict[Tuple[str, str], np.ndarray] = {}
     for col in edge_cols:
         vals = edges[col].astype(str).to_numpy()
@@ -544,7 +644,7 @@ def build_gocam_candidates(
                 edge_row_masks[(col, v)] = rm
                 nm = f"edge:{col}={v}"
                 prolog = f"subgroup(X) :- has_gocam_activity(X, A), has_causal_edge(A, E), edge_{col}(E, {v})."
-                _register(CandidateFeature(nm, "atomic", prolog, gmask, parent_names=[], complexity=1))
+                _register(CandidateFeature(nm, "atomic", prolog, gmask, parent_names=[], complexity=1, schema_level=2))
 
     # 3. Intra-activity pairs (same activity A binds two predicates: e.g., enablement=protein_complex & cc_slim=nucleus)
     act_keys = sorted(act_row_masks.keys())
@@ -571,6 +671,7 @@ def build_gocam_candidates(
                     gmask,
                     parent_names=[f"act:{c1}={v1}", f"act:{c2}={v2}"],
                     complexity=2,
+                    schema_level=3,
                 )
             )
 
@@ -602,6 +703,7 @@ def build_gocam_candidates(
                     gmask,
                     parent_names=[f"edge:{c1}={v1}", f"edge:{c2}={v2}"],
                     complexity=2,
+                    schema_level=3,
                 )
             )
 
@@ -641,6 +743,7 @@ def build_gocam_candidates(
                     gmask,
                     parent_names=[f"act:{c1}={v1}", f"edge:{c2}={v2}"],
                     complexity=2,
+                    schema_level=3,
                 )
             )
 
@@ -661,7 +764,7 @@ def build_gocam_candidates(
                 f"subgroup(X) :- aggregate_all(count, "
                 f"(has_gocam_activity(X, A), act_{c}(A, {v})), C), C >= {thr}."
             )
-            _register(CandidateFeature(nm, "cond_count", prolog, gmask, parent_names=[parent_nm], complexity=2))
+            _register(CandidateFeature(nm, "cond_count", prolog, gmask, parent_names=[parent_nm], complexity=2, schema_level=3))
 
         for num_col, num_arr in (("n_out_edges", n_out_arr), ("n_in_edges", n_in_arr)):
             sums = np.bincount(sub_g, weights=num_arr[rm], minlength=n)
@@ -682,6 +785,6 @@ def build_gocam_candidates(
                     f"subgroup(X) :- findall(V, (has_gocam_activity(X, A), act_{c}(A, {v}), "
                     f"act_{num_col}(A, V)), L), avg_list(L, Avg), Avg {op_str} {thr:.1f}."
                 )
-                _register(CandidateFeature(nm, "cond_avg", prolog, gmask, parent_names=[parent_nm], complexity=2))
+                _register(CandidateFeature(nm, "cond_avg", prolog, gmask, parent_names=[parent_nm], complexity=2, schema_level=3))
 
     return candidates

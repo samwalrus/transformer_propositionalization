@@ -1,4 +1,4 @@
-"""Clean GSEA (Subramanian 2005) and Flat-GO SEGS baselines for side-by-side GO-CAM benchmarking."""
+"""GSEA (Subramanian 2005), Flat-GO SEGS, and SEGS INTERACT (STRING v12.0 PPI) baselines."""
 
 from __future__ import annotations
 
@@ -9,6 +9,18 @@ from scipy import stats
 from sklearn.model_selection import GroupKFold
 
 from gocam_sd.pruning import wracc
+
+
+def _fisher_or_ci(a: int, b: int, c: int, d: int) -> Tuple[float, Tuple[float, float], float]:
+    """Two-sided Fisher exact test + Haldane-Anscombe 95% CI for 2x2 table [[a, b], [c, d]]."""
+    if (a + b) == 0 or (c + d) == 0:
+        return 1.0, (1.0, 1.0), 1.0
+    or_v, p_v = stats.fisher_exact([[a, b], [c, d]], alternative="two-sided")
+    aa, bb, cc, dd = a + 0.5, b + 0.5, c + 0.5, d + 0.5
+    log_or = np.log((aa * dd) / (bb * cc))
+    se = np.sqrt(1.0 / aa + 1.0 / bb + 1.0 / cc + 1.0 / dd)
+    ci = (round(float(np.exp(log_or - 1.96 * se)), 3), round(float(np.exp(log_or + 1.96 * se)), 3))
+    return round(float(or_v), 3), ci, float(f"{p_v:.4g}")
 
 
 def _weighted_ks_es(scores_sorted: np.ndarray, hit_mask_sorted: np.ndarray) -> float:
@@ -34,7 +46,7 @@ def run_preranked_gsea(
     gene_sets: Dict[str, Set[str]],
     min_size: int = 15,
     max_size: int = 500,
-    n_perm: int = 400,
+    n_perm: int = 300,
     top_k: int = 5,
     seed: int = 42,
 ) -> Dict[str, Any]:
@@ -56,7 +68,6 @@ def run_preranked_gsea(
     if not valid_sets:
         return {"n_sets_tested": 0, "top_positive": [], "top_negative": []}
 
-    # Group by size bucket for fast size-matched permutation null
     rng = np.random.default_rng(seed)
     null_cache: Dict[int, np.ndarray] = {}
 
@@ -89,7 +100,6 @@ def run_preranked_gsea(
             p_nom = float((np.sum(neg_null <= es) + 1) / (len(neg_null) + 1)) if len(neg_null) > 0 else 1.0
         rows.append({"term": name, "size": int(m.sum()), "es": round(es, 4), "nes": round(nes, 3), "nom_p": p_nom})
 
-    # Benjamini-Hochberg FDR
     pvals = np.array([r["nom_p"] for r in rows], dtype=np.float64)
     m_tests = len(pvals)
     rank = np.argsort(pvals)
@@ -116,11 +126,10 @@ def run_flat_go_segs(
     groups: np.ndarray,
     n_splits: int = 5,
     top_k: int = 3,
-) -> Tuple[Dict[str, Any], Optional[np.ndarray]]:
+) -> Tuple[Dict[str, Any], Optional[np.ndarray], Dict[str, np.ndarray]]:
     """Run ontology-closed Flat-GO SEGS (1- and 2-term conjunctions) + model-grouped 5-fold CV.
 
-    Returns `(summary_dict, top_flat_go_mask)` where `top_flat_go_mask` is the boolean mask of
-    the highest-WRAcc flat GO term (passed into Stage-4 confounder adjustment for GO-CAM rules).
+    Returns `(summary_dict, top_flat_go_mask, all_flat_masks_dict)`.
     """
     n = len(genes)
     g2idx = {g: i for i, g in enumerate(genes)}
@@ -137,7 +146,20 @@ def run_flat_go_segs(
             valid_names.append(nm)
 
     if not masks:
-        return {"n_terms": 0, "top_terms": [], "model_grouped_cv_wracc": 0.0, "oof_or": 1.0, "oof_p": 1.0}, None
+        return (
+            {
+                "n_terms": 0,
+                "top_terms": [],
+                "model_grouped_cv_wracc": 0.0,
+                "model_grouped_cv_sd": 0.0,
+                "oof_wracc": 0.0,
+                "oof_or": 1.0,
+                "oof_ci95": [1.0, 1.0],
+                "oof_p": 1.0,
+            },
+            None,
+            {},
+        )
 
     M = np.vstack([m.astype(np.float64) for m in masks])
     yc = y.astype(np.float64) - float(y.mean())
@@ -151,20 +173,20 @@ def run_flat_go_segs(
         b = int(np.sum(m & (y == 0)))
         c = int(np.sum((~m) & (y == 1)))
         d = int(np.sum((~m) & (y == 0)))
-        or_v, p_v = stats.fisher_exact([[a, b], [c, d]], alternative="two-sided")
+        or_v, ci_v, p_v = _fisher_or_ci(a, b, c, d)
         top_terms.append(
             {
                 "term": valid_names[int(idx)],
                 "n_covered": int(m.sum()),
                 "precision": round(float(y[m].mean()), 4),
                 "wracc": round(float(w_all[int(idx)]), 4),
-                "or": round(float(or_v), 3),
-                "fisher_p": float(f"{p_v:.4g}"),
+                "or": or_v,
+                "ci95": list(ci_v),
+                "fisher_p": p_v,
             }
         )
     top_mask = masks[int(order[0])]
 
-    # Model-grouped 5-fold CV for flat GO (selecting best 1-term or top-30 2-term intersection on train)
     gkf = GroupKFold(n_splits=n_splits)
     oof_mask = np.zeros(n, dtype=bool)
     fold_ws: List[float] = []
@@ -176,7 +198,6 @@ def run_flat_go_segs(
         best_w = float(w_tr[best_i])
         best_te_m = masks[best_i][te_idx]
 
-        # Also check 2-term conjunctions among top 25 single terms (SEGS style)
         top25 = np.argsort(-w_tr)[:25]
         for ii in range(len(top25)):
             i1 = int(top25[ii])
@@ -198,19 +219,184 @@ def run_flat_go_segs(
     b = int(np.sum(oof_mask & (y == 0)))
     c = int(np.sum((~oof_mask) & (y == 1)))
     d = int(np.sum((~oof_mask) & (y == 0)))
-    if (a + b) > 0 and (c + d) > 0:
-        oof_or, oof_p = stats.fisher_exact([[a, b], [c, d]], alternative="two-sided")
-    else:
-        oof_or, oof_p = 1.0, 1.0
+    oof_or, oof_ci, oof_p = _fisher_or_ci(a, b, c, d)
 
+    all_flat_masks = {nm: m for nm, m in zip(valid_names, masks)}
     return (
         {
             "n_terms": len(valid_names),
             "top_terms": top_terms,
             "model_grouped_cv_wracc": round(float(np.mean(fold_ws)), 4),
             "model_grouped_cv_sd": round(float(np.std(fold_ws, ddof=1)), 4) if len(fold_ws) > 1 else 0.0,
-            "oof_or": round(float(oof_or), 3),
-            "oof_p": float(f"{oof_p:.4g}"),
+            "oof_wracc": round(wracc(oof_mask, y), 4),
+            "oof_or": oof_or,
+            "oof_ci95": list(oof_ci),
+            "oof_p": oof_p,
         },
         top_mask,
+        all_flat_masks,
     )
+
+
+def compute_flat_go_sample_perm_p(
+    all_flat_masks: Dict[str, np.ndarray],
+    groups: np.ndarray,
+    obs_oof_wracc: float,
+    X_full: np.ndarray,
+    sample_labels: np.ndarray,
+    direction: str,
+    pair_ids: Optional[np.ndarray],
+    gocam_row_indices: np.ndarray,
+    top_pct: float = 0.15,
+    n_perm: int = 200,
+    seed: int = 42,
+) -> float:
+    """Design-respecting sample-label permutation p-value for Flat-GO SEGS OOF WRAcc."""
+    from gocam_sd.datasets import compute_fast_t_only
+
+    if not all_flat_masks:
+        return 1.0
+    masks = list(all_flat_masks.values())
+    M = np.vstack([m.astype(np.float64) for m in masks])
+    n_gc = len(gocam_row_indices)
+    splits = list(GroupKFold(n_splits=5).split(np.zeros(n_gc), np.zeros(n_gc), groups))
+
+    pair_diff = None
+    n_pairs = 0
+    if pair_ids is not None:
+        uniq = np.unique(pair_ids)
+        diffs = []
+        for u in uniq:
+            i1 = np.where((pair_ids == u) & (sample_labels == 1))[0]
+            i0 = np.where((pair_ids == u) & (sample_labels == 0))[0]
+            if len(i1) > 0 and len(i0) > 0:
+                diffs.append(np.mean(X_full[:, i1], axis=1) - np.mean(X_full[:, i0], axis=1))
+        pair_diff = np.column_stack(diffs)
+        n_pairs = pair_diff.shape[1]
+
+    rng = np.random.default_rng(seed)
+    null_oofs = np.zeros(n_perm, dtype=np.float64)
+    for b in range(n_perm):
+        if pair_diff is not None:
+            signs = rng.choice(np.array([-1.0, 1.0]), size=n_pairs)
+            if np.all(signs > 0):
+                signs[0] = -1.0
+            _, y_full_b = compute_fast_t_only(
+                X_full, sample_labels, direction=direction, top_pct=top_pct,
+                pair_diff_matrix=pair_diff, pair_signs=signs,
+            )
+        else:
+            lbl_b = rng.permutation(sample_labels)
+            _, y_full_b = compute_fast_t_only(X_full, lbl_b, direction=direction, top_pct=top_pct)
+        y_b = y_full_b[gocam_row_indices]
+        oof_m = np.zeros(n_gc, dtype=bool)
+        for tr_idx, te_idx in splits:
+            yc_tr = y_b[tr_idx].astype(np.float64) - float(y_b[tr_idx].mean())
+            bi = int(np.argmax((M[:, tr_idx] @ yc_tr) / len(tr_idx)))
+            oof_m[te_idx] = masks[bi][te_idx]
+        null_oofs[b] = wracc(oof_m, y_b)
+    return round(float((np.sum(null_oofs >= obs_oof_wracc) + 1) / (n_perm + 1)), 4)
+
+
+def run_segs_interact_string(
+    genes: Sequence[str],
+    y: np.ndarray,
+    string_ppi: Dict[str, Set[str]],
+    go_archive: Any,
+    groups: np.ndarray,
+    n_splits: int = 5,
+    max_terms: int = 400,
+) -> Dict[str, Any]:
+    """SEGS INTERACT(X, Y) ^ GO_term(Y) baseline over undirected high-confidence STRING v12.0 PPI.
+
+    Evaluates generic PPI neighbor rules `has_string_partner_with(GO_term)` on the EXACT same
+    gene universe and model-grouped CV splits as GO-CAM causal-partner rules, testing whether
+    GO-CAM's directed causal semantics add value beyond undirected PPI neighborhoods.
+    """
+    if not string_ppi:
+        return {"status": "no_string_ppi", "n_features": 0}
+
+    n = len(genes)
+    # Build neighbor-closed GO terms: gene g has a STRING partner annotated with GO term T
+    # To keep runtime fast (~0.2s), restrict GO terms to ontology-closed terms with 20..2500 human genes
+    all_partners: Set[str] = set()
+    gene_neighbors: List[Set[str]] = []
+    n_with_ppi = 0
+    for g in genes:
+        nbrs = string_ppi.get(g, set())
+        gene_neighbors.append(nbrs)
+        if nbrs:
+            n_with_ppi += 1
+            all_partners.update(nbrs)
+
+    # Precompute ancestor sets for all partner genes
+    term_to_partners: Dict[str, Set[str]] = {}
+    for p in all_partners:
+        for direct in go_archive.gene_to_direct_go.get(p, ()):
+            for anc in go_archive.ancestors(direct):
+                s = term_to_partners.get(anc)
+                if s is None:
+                    term_to_partners[anc] = {p}
+                else:
+                    s.add(p)
+
+    # Filter informative partner GO terms (excluding ultra-broad root terms > 4000 partners)
+    cand_tids = [
+        (tid, ps)
+        for tid, ps in term_to_partners.items()
+        if 15 <= len(ps) <= 3500
+    ]
+    # Keep top `max_terms` most specific/balanced terms if huge
+    cand_tids.sort(key=lambda kv: (abs(len(kv[1]) - 300), kv[0]))
+    cand_tids = cand_tids[:max_terms]
+
+    masks: List[np.ndarray] = []
+    names: List[str] = []
+    min_sup = max(15, int(0.015 * n))
+    max_sup = int(0.85 * n)
+    for tid, pset in cand_tids:
+        m = np.array([bool(nbrs & pset) for nbrs in gene_neighbors], dtype=bool)
+        s = int(m.sum())
+        if min_sup <= s <= max_sup:
+            masks.append(m)
+            nm = go_archive.term_names.get(tid, tid)
+            names.append(f"INTERACT_STRING({tid}: {nm})")
+
+    if not masks:
+        return {"n_features": 0, "ppi_coverage_pct": round(100.0 * n_with_ppi / max(1, n), 1)}
+
+    M = np.vstack([m.astype(np.float64) for m in masks])
+    yc = y.astype(np.float64) - float(y.mean())
+    w_all = (M @ yc) / n
+    best_full = int(np.argmax(w_all))
+
+    gkf = GroupKFold(n_splits=n_splits)
+    oof_mask = np.zeros(n, dtype=bool)
+    fold_ws: List[float] = []
+    for tr_idx, te_idx in gkf.split(np.zeros(n), y, groups):
+        y_tr = y[tr_idx]
+        yc_tr = y_tr.astype(np.float64) - float(y_tr.mean())
+        w_tr = (M[:, tr_idx] @ yc_tr) / len(tr_idx)
+        bi = int(np.argmax(w_tr))
+        te_m = masks[bi][te_idx]
+        oof_mask[te_idx] = te_m
+        fold_ws.append(wracc(te_m, y[te_idx]))
+
+    a = int(np.sum(oof_mask & (y == 1)))
+    b = int(np.sum(oof_mask & (y == 0)))
+    c = int(np.sum((~oof_mask) & (y == 1)))
+    d = int(np.sum((~oof_mask) & (y == 0)))
+    oof_or, oof_ci, oof_p = _fisher_or_ci(a, b, c, d)
+
+    return {
+        "n_features": len(names),
+        "ppi_coverage_pct": round(100.0 * n_with_ppi / max(1, n), 1),
+        "top_rule": names[best_full],
+        "top_wracc": round(float(w_all[best_full]), 4),
+        "model_grouped_cv_wracc": round(float(np.mean(fold_ws)), 4),
+        "model_grouped_cv_sd": round(float(np.std(fold_ws, ddof=1)), 4) if len(fold_ws) > 1 else 0.0,
+        "oof_wracc": round(wracc(oof_mask, y), 4),
+        "oof_or": oof_or,
+        "oof_ci95": list(oof_ci),
+        "oof_p": oof_p,
+    }
