@@ -129,3 +129,44 @@ def test_stage2_dssd_enforces_jaccard_cap_and_full_pipeline_confounder_filter() 
     val_names = [r["name"] for r in res["validated_mechanistic_rules"]]
     assert len(set(val_names) & {"true_mech", "near_dup"}) == 1
     assert "flat_proxy" not in val_names  # collinear with top_flat_go_mask -> filtered out!
+
+
+def test_build_celltype_csd_contrasts_exact_set_logic() -> None:
+    """Verify Langohr-style cell-type CSD shared and set-difference masks."""
+    from gocam_sd.datasets import ExpressionContrast, build_celltype_csd_contrasts
+
+    genes = [f"G{i:03d}" for i in range(250)]
+
+    def _mk(name: str, de_idx: list[int]) -> ExpressionContrast:
+        y = np.zeros(len(genes), dtype=np.int64)
+        y[de_idx] = 1
+        scores = np.where(y == 1, 4.0, 0.0)
+        return ExpressionContrast(
+            name=name,
+            domain="single_cell_immune",
+            description=name,
+            df=pd.DataFrame({"gene_symbol": genes, "score": scores, "p_value": [0.01] * len(genes), "y": y}),
+            n_pos_samples=8,
+            n_neg_samples=8,
+            de_method="donor_paired_pseudobulk",
+            notes="test",
+        )
+
+    sc_contrasts = [
+        _mk("sc_ifnb_cd14_monocytes_donor_paired", [0, 1]),
+        _mk("sc_ifnb_cd4_t_cells_donor_paired", [0, 2]),
+        _mk("sc_ifnb_b_cells_donor_paired", [0, 2]),
+        _mk("sc_ifnb_nk_cells_donor_paired", [0, 3]),
+    ]
+    csd = {c.name: c for c in build_celltype_csd_contrasts(sc_contrasts)}
+    assert "csd_ifnb_pan_immune_shared" in csd
+    assert "csd_ifnb_myeloid_only" in csd
+    assert "csd_ifnb_lymphoid_only" in csd
+
+    shared_pos = set(csd["csd_ifnb_pan_immune_shared"].df.loc[lambda d: d["y"] == 1, "gene_symbol"])
+    myeloid_pos = set(csd["csd_ifnb_myeloid_only"].df.loc[lambda d: d["y"] == 1, "gene_symbol"])
+    lymph_pos = set(csd["csd_ifnb_lymphoid_only"].df.loc[lambda d: d["y"] == 1, "gene_symbol"])
+
+    assert shared_pos == {"G000"}
+    assert myeloid_pos == {"G001"}
+    assert lymph_pos == {"G002", "G003"}

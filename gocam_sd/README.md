@@ -11,11 +11,16 @@ A self-contained bioinformatics spin-out investigating whether **Relational Subg
 ## Quickstart
 ```bash
 # 1. Download public Broad GSEA, GEO bulk (PD/AD/BC), and Kang 2018 scRNA-seq cohorts
+#    (Smajic et al. Brain 2022 GSE157783 midbrain snRNA-seq files go in gocam_sd/data_cache/single_cell/gse157783/)
 .venv/bin/python -m gocam_sd.datasets
 
-# 2. Run the full multi-cohort bulk + single-cell benchmark & generate REPORT.md
+# 2. Run the full 32-contrast bulk + single-cell + CSD benchmark & generate REPORT.md
 .venv/bin/python -m gocam_sd.run_benchmark
 
-# 3. Run unit tests
-.venv/bin/pytest -q gocam_sd/tests/test_gocam_sd.py
+# 3. Generate publication figures & compile standalone write-up PDF
+.venv/bin/python -m gocam_sd.plot_figures
+(cd gocam_sd/paper && pdflatex gocam_sd_paper.tex && bibtex gocam_sd_paper && pdflatex gocam_sd_paper.tex && pdflatex gocam_sd_paper.tex)
+
+# 4. Run unit tests
+.venv/bin/python -m pytest -q gocam_sd/tests/test_gocam_sd.py
 ```

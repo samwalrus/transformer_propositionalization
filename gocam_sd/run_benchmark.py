@@ -27,9 +27,11 @@ if str(REPO_ROOT) not in sys.path:
 from gocam_sd.baselines import run_flat_go_segs, run_preranked_gsea
 from gocam_sd.datasets import (
     ExpressionContrast,
+    build_celltype_csd_contrasts,
     load_broad_contrast,
     load_geo_bulk_contrasts,
     load_kang2018_single_cell_contrasts,
+    load_smajic2022_pd_midbrain_contrasts,
 )
 from gocam_sd.pruning import run_four_stage_gocam_pipeline
 from gocam_sd.schema import (
@@ -157,22 +159,35 @@ def write_markdown_report(results: Dict[str, Any], out_md: Path) -> None:
             f"{fg['model_grouped_cv_wracc']:.4f} |"
         )
 
-    if results.get("single_cell_donor_audit"):
-        lines.extend(
-            [
-                "",
-                "## 2. Single-Cell Donor-Confounding & Pseudoreplication Audit (Kang 2018 GSE96583)",
-                "",
-                f"- Total singlet cells: **{results['single_cell_donor_audit'].get('n_total_singlets', 0):,}** across **{len(results['single_cell_donor_audit'].get('donors', []))} human donors**.",
-            ]
-        )
-        for ct, info in results["single_cell_donor_audit"].get("per_cell_type_donor_audit", {}).items():
+    if results.get("single_cell_donor_audit") or results.get("pd_midbrain_donor_audit"):
+        lines.extend(["", "## 2. Single-Cell Donor-Confounding & Pseudoreplication Audits", ""])
+        if results.get("single_cell_donor_audit"):
+            sc = results["single_cell_donor_audit"]
             lines.append(
-                f"- **{ct}** ({info['n_stim_cells']} stim vs. {info['n_ctrl_cells']} ctrl cells, {info['n_donors']} paired donors): "
-                f"naive cell-level DE flags **{info['n_up_p05_naive_pseudoreplicated']}** up-genes ($p<0.05$) vs. "
-                f"**{info['n_up_p05_donor_paired_pseudobulk']}** under donor-paired pseudobulk "
-                f"(**{info['pseudoreplication_inflation_factor']}×** pseudoreplication inflation; top-12% gene Jaccard = `{info['top12pct_jaccard_naive_vs_paired']}`)."
+                f"### Kang et al. (2018) GSE96583 — Lupus PBMC IFN-beta ({sc.get('n_total_singlets', 0):,} singlets, {len(sc.get('donors', []))} paired donors)"
             )
+            for ct, info in sc.get("per_cell_type_donor_audit", {}).items():
+                lines.append(
+                    f"- **{ct}** ({info['n_stim_cells']} stim vs. {info['n_ctrl_cells']} ctrl cells, {info['n_donors']} paired donors): "
+                    f"naive cell-level DE flags **{info['n_up_p05_naive_pseudoreplicated']}** up-genes ($p<0.05$) vs. "
+                    f"**{info['n_up_p05_donor_paired_pseudobulk']}** under donor-paired pseudobulk "
+                    f"(**{info['pseudoreplication_inflation_factor']}×** inflation; top-12% Jaccard = `{info['top12pct_jaccard_naive_vs_paired']}`)."
+                )
+        if results.get("pd_midbrain_donor_audit"):
+            pd_sc = results["pd_midbrain_donor_audit"]
+            lines.extend(
+                [
+                    "",
+                    f"### Smajic et al. (Brain, 2022) GSE157783 — Human Midbrain Parkinson's ({pd_sc.get('n_total_nuclei', 0):,} nuclei, {pd_sc.get('n_pd_donors', 0)} PD vs. {pd_sc.get('n_ctrl_donors', 0)} Control donors)",
+                ]
+            )
+            for ct, info in pd_sc.get("per_cell_type_donor_audit", {}).items():
+                lines.append(
+                    f"- **{ct}** ({info['n_pd_nuclei']} PD vs. {info['n_ctrl_nuclei']} Ctrl nuclei): "
+                    f"naive cell-level DE flags **{info['n_up_p05_naive_pseudoreplicated']}** PD-up genes ($p<0.05$) vs. "
+                    f"**{info['n_up_p05_donor_pseudobulk']}** under donor-level pseudobulk "
+                    f"(**{info['pseudoreplication_inflation_factor']}×** pseudoreplication inflation; top-12% Jaccard = `{info['top12pct_jaccard_naive_vs_donor_pb']}`)."
+                )
 
     lines.extend(["", "## 3. Per-Cohort Validated Mechanistic GO-CAM Rules vs. GSEA & Flat GO", ""])
     for r in results["cohorts"]:
@@ -254,6 +269,21 @@ def main() -> None:
     except Exception as e:
         print(f"  [skip single-cell GSE96583] {e}", flush=True)
 
+    # 4. Single-nucleus Smajic 2022 GSE157783 Human Midbrain PD (5 PD vs 6 Control donors)
+    pd_sc_audit: Dict[str, Any] = {}
+    try:
+        pd_sc_contrasts, pd_sc_audit = load_smajic2022_pd_midbrain_contrasts()
+        contrasts.extend(pd_sc_contrasts)
+    except Exception as e:
+        print(f"  [skip single-nucleus GSE157783] {e}", flush=True)
+
+    # 5. Contrasting Subgroup Discovery (Langohr et al. 2013) across Single-Cell Types!
+    try:
+        csd_contrasts = build_celltype_csd_contrasts(contrasts)
+        contrasts.extend(csd_contrasts)
+    except Exception as e:
+        print(f"  [skip cell-type CSD] {e}", flush=True)
+
     print(f"\n=== RUNNING 4-STAGE PRUNED GO-CAM BENCHMARK ON {len(contrasts)} CONTRASTS ===", flush=True)
     cohort_results: List[Dict[str, Any]] = []
     for c in contrasts:
@@ -264,6 +294,7 @@ def main() -> None:
         "n_gocam_edges": int(len(kb.edges_df)),
         "n_gocam_genes": int(len(kb.covered_genes)),
         "single_cell_donor_audit": sc_audit,
+        "pd_midbrain_donor_audit": pd_sc_audit,
         "cohorts": cohort_results,
         "total_elapsed_sec": round(time.perf_counter() - t0, 1),
     }

@@ -1,0 +1,225 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.15cm]{geometry}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage{array}
+\usepackage{adjustbox}
+\usepackage{microtype}
+
+\emergencystretch=2em
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!55!black,
+  citecolor=blue!55!black,
+  urlcolor=blue!55!black,
+  pdftitle={Beyond Bags of Genes: Relational Subgroup Discovery over Human GO-CAM Causal Activity Models},
+  pdfauthor={Samuel R. Neaves}
+}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  breaklines=true,
+  columns=fullflexible,
+  frame=single,
+  framesep=4pt,
+  rulecolor=\color{black!25},
+  backgroundcolor=\color{black!2},
+  xleftmargin=4pt,
+  xrightmargin=4pt
+}
+
+\newcommand{\WRAcc}{\mathrm{WRAcc}}
+
+\title{\textbf{Beyond Bags of Genes: Relational Subgroup Discovery over Human GO-CAM Causal Activity Models Across Bulk and Single-Cell Transcriptomics}}
+\author{
+  Samuel R. Neaves\thanks{ORCID: \href{https://orcid.org/0000-0002-4064-3794}{\texttt{0000-0002-4064-3794}}. Code, data downloaders, unit tests, and benchmark artifacts are available in the \texttt{gocam\_sd} package at \url{https://github.com/samneaves/transformer_propositionalization}.}\\
+  Cardiff University, Cardiff, United Kingdom
+}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Standard functional genomics tools---including Gene Set Enrichment Analysis (GSEA) and ontology-based semantic subgroup discovery (SEGS, Hedwig)---represent biological knowledge as unordered bags of gene labels, discarding directed causal relationships, molecular context binding, and protein-complex enablement. Gene Ontology Causal Activity Models (GO-CAMs) encode pathways as structured causal graphs, yet remain largely untapped by subgroup discovery methods. We formulate 1,520 production human GO-CAM models (6,666 gene-indexed activities and 9,038 directed Relations Ontology causal edges) as a strictly leak-free three-table relational schema and pair Cross-Table Wordification (\texttt{Cross2}) and conditional aggregates (\texttt{Cond-Agg}) with a four-stage rule-count control and statistical validation pipeline: NetSDM-style feature deduplication, nested likelihood-ratio anti-specialization pruning, diverse (DSSD) and MDL rule-list selection, full-pipeline DFD label-permutation testing with model-grouped cross-validation, and multivariable adjustment for gene annotation density and the top flat GO enrichment term. Across 32 real human expression contrasts spanning seven bulk cancer, metabolic, and neurodegenerative cohorts, paired multi-donor PBMC single-cell RNA-seq (Kang et al., 24,673 cells, 8 donors), human midbrain Parkinson's single-nucleus RNA-seq (Smaji{\'c} et al., 41,435 nuclei, 5 PD vs.\ 6 Control donors), and cell-type Contrasting Subgroup Discovery (CSD): (i)~the pipeline compresses $\sim 1{,}150$ raw relational candidates to $0$--$5$ non-redundant Prolog hypotheses per contrast in under $8$~s while cleanly abstaining ($0$ rules) on weak or null cohorts; (ii)~while flat GO retains higher raw out-of-sample WRAcc via broad compartment terms, GO-CAM relational rules uncover orthogonal mechanistic hypotheses (Jaccard $0.07$--$0.27$ against top flat GO) surviving study-bias and flat-GO adjustment; and (iii)~in human Parkinson's midbrain snRNA-seq, ignoring donor identity inflates cell-level DE counts $3.0\times$--$9.1\times$ and collapses microglial GO-CAM generalization, whereas donor-level pseudobulk recovers an out-of-fold significant cytoplasmic outgoing-signaling microglial rule ($\mathrm{OOF\ OR}=1.39, p=0.015$).
+\end{abstract}
+
+% ============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Interpreting genome-wide differential expression profiles in bulk and single-cell transcriptomics relies overwhelmingly on flat gene-set enrichment methods such as Gene Set Enrichment Analysis (GSEA)~\cite{subramanian2005gsea} and ontology-guided Semantic Subgroup Discovery (SD) systems such as SEGS~\cite{trajkovski2008segs}, Contrasting Subgroup Discovery (CSD)~\cite{langohr2013csd}, and NetSDM~\cite{kralj2019netsdm}. Although highly effective, these frameworks treat each gene as an unordered bag of Gene Ontology (GO) or pathway annotations. As Thomas et al.~\cite{thomas2019gocam} emphasized in introducing \textbf{Gene Ontology Causal Activity Models (GO-CAMs)}, flat annotation bags erase two fundamental properties of cellular mechanisms: (1)~\emph{context binding}---which specific molecular function occurs in which cellular compartment as part of which biological process when a pleiotropic protein acts in multiple pathways---and (2)~\emph{directed causality}---whether a gene product acts as an upstream activator, a downstream target, a direct negative regulator, or a multi-subunit protein-complex hub exerting causal influence on partner activities.
+
+Lifting subgroup discovery from flat gene sets onto structured GO-CAM causal graphs immediately introduces four well-known statistical and pattern-mining hazards that must be controlled explicitly before any rule can be reported as a biological hypothesis:
+\begin{enumerate}[leftmargin=1.6em,itemsep=2pt]
+  \item \textbf{Rule Explosion and Redundancy:} Exhaustive relational feature construction easily emits over $1{,}000$ correlated rules covering overlapping gene sets.
+  \item \textbf{Vacuous Specializations:} Adding a numeric degree bound or second literal to a strong parent predicate (e.g., restricting \texttt{plasma\_membrane} activities to $\mathrm{avg}(\texttt{n\_in\_edges}) \le 1.5$ when $>93\%$ of plasma-membrane genes already satisfy that bound) can inflate apparent complexity without genuine statistical improvement.
+  \item \textbf{Pathway Non-Independence, Multiple Testing, and Study Bias:} Naive in-sample Fisher tests ignore search multiplicity across hundreds of candidates, treat co-expressed subunits of the same curated GO-CAM model as independent, and confound causal connectivity with how heavily a gene has been studied and annotated.
+  \item \textbf{Single-Cell Donor Pseudoreplication:} In multi-donor single-cell and single-nucleus RNA-seq (sc/snRNA-seq), treating individual cells as independent replicates ignores inter-donor variance and cell-count imbalance, severely inflating false discoveries~\cite{squair2021pseudoreplication}.
+\end{enumerate}
+
+In this study, we design and benchmark \texttt{gocam\_sd}, a self-contained relational subgroup discovery pipeline over production human GO-CAMs that addresses all four hazards directly. Rather than relying on opaque neural predictors, we pair fast, auditable relational propositionalization---Cross-Table Wordification (\texttt{Cross2})~\cite{perovsek2015wordification} and conditional aggregates (\texttt{Cond-Agg})~\cite{vanassche2006forf}---with a four-stage rule-count control and validation pipeline producing $0$--$5$ executable Prolog hypotheses per expression contrast. We evaluate the system across \textbf{32 real human contrasts} covering seven public bulk disease cohorts, two multi-donor human sc/snRNA-seq atlases (including an explicit donor-pseudobulk vs.\ naive cell-level pseudoreplication audit), and Langohr-style~\cite{langohr2013csd} cell-type Contrasting Subgroup Discovery.
+
+% ============================================================================
+\section{Materials and Methods}
+\label{sec:methods}
+
+\subsection{Leak-Free Three-Table GO-CAM Relational Schema}
+We parsed all \textbf{1,520 production \emph{Homo sapiens} GO-CAM JSON models} alongside \texttt{go-basic.obo}, \texttt{goa\_human.gaf.gz} (for UniProt-to-HGNC mapping and ontology-closed flat GO ancestry), MSigDB~C2 (\texttt{c2.symbols.gmt}), and Reactome (\texttt{ReactomePathways.gmt}). Mapping every enabled molecular activity and Relations Ontology (RO) causal edge (\texttt{RO:0002629} \texttt{direct\_pos\_reg}, \texttt{RO:0002630} \texttt{direct\_neg\_reg}, \texttt{RO:0002413} \texttt{provides\_input}, etc.) yields \textbf{6,666 gene-indexed molecular activities} and \textbf{9,038 directed causal edge records} covering \textbf{2,469 unique human gene symbols}. We serialize these into three tables with zero target-label leakage on partner activities:
+\begin{enumerate}[leftmargin=1.6em,itemsep=1pt]
+  \item \texttt{genes(gene\_symbol, y)}: target genes present on the expression platform, with binary differential-expression indicator $y \in \{0,1\}$.
+  \item {\small\texttt{gocam\_activities(act\_id, gene\_symbol, model\_id, enablement, mf\_slim, bp\_slim, cc\_slim,} \texttt{causal\_role, n\_out\_edges, n\_in\_edges)}}: per-activity enablement (\texttt{gene\_product} vs.\ \texttt{protein\_complex}), ontology-slim annotations mapped via \texttt{go-basic.obo}, topological roles (\texttt{upstream\_activator}, \texttt{upstream\_inhibitor}, \texttt{downstream\_activated}, \texttt{causal\_hub}), and outgoing/incoming causal degree.
+  \item {\small\texttt{gocam\_causal\_edges(edge\_id, act\_id, direction, relation, partner\_mf, partner\_bp, partner\_cc)}}: directed edges (\texttt{outgoing\_to\_target} vs.\ \texttt{incoming\_from\_reg}) storing purely ontological partner attributes.
+\end{enumerate}
+
+From this schema, we generate four families of interpretable Prolog candidates: atomic activity/edge predicates, intra-row and foreign-key-joined 2-predicate conjunctions (\texttt{Cross2}), conditional counts (\texttt{COUNT} $\ge 2, 3$), and conditional degree averages (\texttt{AVG} of \texttt{n\_out\_edges} / \texttt{n\_in\_edges} $\ge 1, 2$ or $\le 0, 1.5$), stripping uninformative fallback buckets (\texttt{mf\_other}, \texttt{bp\_other}, \texttt{cc\_unspecified}) and enforcing support bounds $[\max(15, 0.015 N),\, 0.85 N]$. Crucially, every specialized candidate stores its exact simpler parent predicate(s) for Stage~1 pruning.
+
+\subsection{Four-Stage Rule-Count Control and Statistical Validation Pipeline}
+Given a cohort of $N$ GO-CAM-covered genes with binary target $y$ and standard Weighted Relative Accuracy $\WRAcc(S) = p(S)\bigl(p(y{=}1 \mid S) - p(y{=}1)\bigr)$~\cite{lavrac2004cn2sd}, our pipeline reduces $\sim 1{,}150$ raw candidates to $0$--$5$ validated rules through four stages:
+\begin{itemize}[leftmargin=1.6em,itemsep=2pt]
+  \item \textbf{Stage 0 (NetSDM-Style Feature Deduplication):} Inspired by network-based ontology reduction~\cite{kralj2019netsdm}, candidates are sorted by increasing literal complexity and collapsed whenever two gene masks share $\mathrm{Jaccard} \ge 0.90$, retaining the simpler canonical predicate.
+  \item \textbf{Stage 1 (Anti-Specialization Pruning):} For every composite or conditional-aggregate candidate $S$ with parent predicate $P$, we compute a nested Bernoulli likelihood-ratio test comparing $y \sim P$ against $y \sim P + S$. We prune $S$ whenever it covers $> 90\%$ of $P$ (vacuous specialization), fails $p_{\mathrm{LRT}} < 0.01$, or yields relative precision lift $< 1.05$ over $P$.
+  \item \textbf{Stage 2 (Non-Redundant Rule-Set Selection):} Over Stage-1 survivors, we run both (a)~\textbf{DSSD multiplicative cover selection}~\cite{vanleeuwen2012dssd} ($\gamma = 0.5$, $K_{\max} = 5$) with an explicit gene-set overlap cap ($\mathrm{Jaccard} < 0.70$), and (b)~an automatic-stopping \textbf{Bayesian MDL rule list}~\cite{proenca2022robust} that halts (returning $0$ rules on noise) whenever Bernoulli compression gain $\Delta L_{\mathrm{MDL}} \le 0$ bits.
+  \item \textbf{Stage 3 (Search-Corrected DFD Permutation and Model-Grouped CV):} Following Duivesteijn \& Knobbe~\cite{duivesteijn2011dfd}, we shuffle $y$ $B=200$ times and recompute the maximum WRAcc across \emph{all} Stage-1 candidates to obtain a search-corrected $p_{\mathrm{DFD}}$. To eliminate complex/pathway leakage across train and test genes, we partition genes into connected components of shared GO-CAM models and run \textbf{model-grouped 5-fold CV} (performing Stage-1 pruning strictly inside each training fold), pooling held-out test masks into a single out-of-fold (OOF) two-sided Fisher test.
+  \item \textbf{Stage 4 (Study-Bias and Flat-GO Confounder Novelty Audit):} For every selected DSSD rule, we fit multivariable logistic regression adjusting simultaneously for three gene annotation-density covariates---$\log(1 + n_{\mathrm{direct\_GO}})$, $\log(1 + n_{\mathrm{activities}})$, and $\log(1 + n_{\mathrm{edges}})$---and for the binary indicator of the highest-WRAcc ontology-closed flat GO term (from SEGS~\cite{trajkovski2008segs}) on that exact contrast. Only rules passing both $p_{\mathrm{DFD}} < 0.05$ (with $\WRAcc \ge 0.75\, p_{95,\mathrm{null}}$) and adjusted significance ($\mathrm{OR}_{\mathrm{adj}} > 1, p_{\mathrm{adj}} < 0.05$) are reported as \textbf{Stage-4 Validated Mechanistic Hypotheses}.
+\end{itemize}
+
+\subsection{Multi-Cohort Bulk, Single-Cell, and CSD Evaluation Panel}
+We benchmark against full-genome preranked weighted-KS GSEA~\cite{subramanian2005gsea} (C2 + Reactome) and ontology-closed Flat-GO SEGS~\cite{trajkovski2008segs} (1- and 2-term conjunctions evaluated under the identical model-grouped 5-fold splits) across \textbf{32 contrasts} from nine public human datasets:
+\begin{enumerate}[leftmargin=1.6em,itemsep=1pt]
+  \item \textbf{Broad GSEA Classics (4 cohorts, 5 contrasts):} \texttt{P53} (NCI-60: 17 WT vs.\ 33 MUT)~\cite{subramanian2005gsea}, \texttt{Leukemia} (24 AML vs.\ 24 ALL, both directions)~\cite{golub1999leukemia}, \texttt{Diabetes} (Mootha et al., T2D vs.\ NGT skeletal muscle)~\cite{mootha2003diabetes}, and \texttt{Lung\_Boston} (Bhattacharjee et al., Dead vs.\ Alive lung adenocarcinoma)~\cite{bhattacharjee2001lung}.
+  \item \textbf{NCBI GEO Bulk Disease Cohorts (3 cohorts, 5 contrasts; GPL570):} Parkinson's substantia nigra (\texttt{GSE7621}, 16 PD vs.\ 9 Control, up/down)~\cite{lesnick2007gse7621}, Alzheimer's brain (\texttt{GSE5281}, 87 AD vs.\ 74 Control, up/down)~\cite{liang2007gse5281}, and Breast Cancer (\texttt{GSE42568}, 104 Tumor vs.\ 17 Normal, up)~\cite{clarke2013gse42568}.
+  \item \textbf{Kang et al.\ (2018) Multi-Donor PBMC scRNA-seq (\texttt{GSE96583}, 5 contrasts):} 24,673 singlet PBMCs from 8 lupus donors paired across control and IFN-$\beta$ stimulation~\cite{kang2018demuxlet}. Within each major immune cell type (\texttt{CD14+ Monocytes}, \texttt{CD4 T cells}, \texttt{B cells}, \texttt{NK cells}), UMI counts are summed per $(\text{donor}, \text{condition})$ into $\log(1+\mathrm{CPM})$ pseudobulks and tested via paired within-donor $t$-tests ($n=8$ donors), contrasted directly against naive unadjusted cell-level DE on \texttt{CD14+ Monocytes}.
+  \item \textbf{Smaji{\'c} et al.\ (2022) Human Midbrain Parkinson's snRNA-seq (\texttt{GSE157783}, 11 contrasts):} 41,435 postmortem midbrain nuclei from 5 idiopathic PD vs.\ 6 healthy control donors across \texttt{Microglia}, \texttt{Astrocytes}, \texttt{Oligodendrocytes}, \texttt{Excitatory}, and \texttt{Inhibitory} neurons (25,389 mapped HGNC genes)~\cite{smajic2022midbrain}. We compute donor-level pseudobulk DE ($n=11$ independent donors, up/down per cell type) and audit naive cell-level pseudoreplication across all five cell types (plus full GO-CAM comparison on naive vs.\ pseudobulk \texttt{Microglia}).
+  \item \textbf{Cell-Type Contrasting Subgroup Discovery (CSD, 6 contrasts):} Following Langohr et al.~\cite{langohr2013csd}, we construct explicit set-theoretic contrasts across cell types using donor-controlled DE labels: \texttt{csd\_ifnb\_pan\_immune\_shared} ($\ge 3$ of 4 immune types), \texttt{csd\_ifnb\_myeloid\_only} (\texttt{Mono} $\setminus$ lymphoid), \texttt{csd\_ifnb\_lymphoid\_only}, \texttt{csd\_pd\_microglia\_only\_up}, \texttt{csd\_pd\_astrocyte\_only\_up}, and \texttt{csd\_pd\_neuron\_only\_down}.
+\end{enumerate}
+
+% ============================================================================
+\section{Results}
+\label{sec:results}
+
+\subsection{Four-Stage Rule-Count Compression and Calibrated Abstention}
+Across all 32 contrasts (total runtime $259.7$~s on a single Apple Silicon laptop CPU; $2.0$--$8.4$~s per contrast), the four-stage pipeline compresses $1{,}099$--$1{,}244$ raw GO-CAM candidates down to $887$--$1{,}025$ after Stage~0 deduplication ($\sim 18\%$ redundant predicates removed), $106$--$119$ after Stage~1 anti-specialization pruning ($\sim 88\%$ of weak or vacuous specializations removed), and finally \textbf{$0$--$5$ validated mechanistic rules} after Stage~4 (Table~\ref{tab:summary-all} and Figure~\ref{fig:funnel-cv}a).
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_rule_compression_funnel.pdf}
+  \caption{(a)~Four-stage rule-count compression funnel from $\sim 1{,}150$ raw GO-CAM candidates to $0$--$5$ validated rules, cleanly abstaining ($0$ rules) on null/weak cohorts (\texttt{Diabetes DM2}, \texttt{CSD Myeloid-Only}). (b)~Model-grouped 5-fold out-of-sample WRAcc comparing GO-CAM 4-stage discovery against ontology-closed Flat-GO SEGS across representative bulk and single-cell cohorts ($^* p<0.05$, $^{***} p<10^{-4}$ pooled OOF Fisher).}
+  \label{fig:funnel-cv}
+\end{figure}
+
+Two calibration checks confirm that the pruning stages behave as designed:
+\begin{itemize}[leftmargin=1.6em,itemsep=2pt]
+  \item \textbf{Automatic elimination of vacuous specializations:} On \texttt{P53 WT}, Stage~1 automatically prunes the near-vacuous $\mathrm{avg}(\texttt{n\_in\_edges}) \le 1.5$ threshold (which covers $>93\%$ of plasma-membrane genes) and retains the crisp zero-in-degree receptor rule $\mathrm{avg}(\texttt{n\_in\_edges} \mid \texttt{plasma\_membrane}) \le 0.0$ ($114$ genes, $29.8\%$ vs.\ $15.4\%$ precision, $\mathrm{OR}_{\mathrm{adj}}=1.82, p=0.013$).
+  \item \textbf{Zero-rule abstention on weak or confounded signals:} On \texttt{Diabetes DM2} ($p_{\mathrm{DFD}}=0.866$), bulk \texttt{PD-down} ($p_{\mathrm{DFD}}=0.368$; where raw \texttt{cytosol} collapses from unadjusted $\mathrm{OR}=1.54$ to $\mathrm{OR}_{\mathrm{adj}}=1.03, p=0.90$ after flat-GO adjustment), and 8 of 10 donor-pseudobulk PD midbrain cell-type directions, Stage~3--4 returns \textbf{0 validated rules} (and MDL returns $0$), preventing false discoveries.
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\caption{Summary of all 32 human bulk, single-cell, and CSD contrasts: GO-CAM gene coverage, 4-stage rule compression funnel (Raw $\to$ S0 $\to$ S1 $\to$ DSSD/MDL $\to$ \textbf{Val.}), DFD permutation $p$, Model-Grouped 5-Fold CV WRAcc and pooled OOF Fisher OR ($p$) for GO-CAM vs.\ Flat-GO SEGS.}
+\label{tab:summary-all}
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{@{}llrrcccr@{}}
+\toprule
+\textbf{Cohort / Contrast} & \textbf{DE Method} & $N_{\text{GC}}$ & \textbf{Pos\%} & \textbf{Rule Funnel (Raw$\to$S1$\to$MDL$\to$Val)} & \textbf{DFD $p$} & \textbf{GO-CAM MG-CV (OOF OR, $p$)} & \textbf{Flat-GO} \\
+\midrule
+\texttt{p53\_wt} & Bulk SNR/Welch & 1,420 & 15.4 & $1137{\to}115{\to}1{\to}\mathbf{3}$ & .0050 & $.0033$ ($0.88$, $p{=}.88$) & $.0031$ \\
+\texttt{leukemia\_aml} & Bulk SNR/Welch & 1,415 & 23.3 & $1135{\to}108{\to}0{\to}\mathbf{2}$ & .0199 & $.0147$ ($\mathbf{1.45}$, $p{=}.014$) & $.0168$ \\
+\texttt{leukemia\_all} & Bulk SNR/Welch & 1,415 & 27.8 & $1135{\to}111{\to}2{\to}\mathbf{4}$ & .0100 & $.0022$ ($\mathbf{1.51}$, $p{=}.010$) & $.0212$ \\
+\texttt{diabetes\_dm2} & Bulk SNR/Welch & 1,696 & 15.4 & $1136{\to}106{\to}0{\to}\mathbf{0}$ & .8657 & $-.0028$ ($0.65$, $p{=}.16$) & $.0004$ \\
+\texttt{lung\_boston} & Bulk SNR/Welch & 1,054 & 15.8 & $1178{\to}109{\to}1{\to}\mathbf{3}$ & .0199 & $.0045$ ($1.40$, $p{=}.057$) & $.0041$ \\
+\texttt{parkinsons\_gse7621\_down} & GEO Welch $t$ & 2,332 & 10.2 & $1120{\to}109{\to}0{\to}\mathbf{0}$ & .3682 & $-.0017$ ($1.18$, $p{=}.55$) & $.0087$ \\
+\texttt{parkinsons\_gse7621\_up} & GEO Welch $t$ & 2,332 & 12.3 & $1120{\to}108{\to}0{\to}\mathbf{3}$ & .0398 & $.0005$ ($1.19$, $p{=}.17$) & $.0081$ \\
+\texttt{alzheimers\_gse5281\_up} & GEO Welch $t$ & 2,335 & 27.6 & $1099{\to}111{\to}1{\to}\mathbf{3}$ & .0050 & $-.0002$ ($1.06$, $p{=}.55$) & $.0097$ \\
+\texttt{alzheimers\_gse5281\_down} & GEO Welch $t$ & 2,335 & 34.6 & $1099{\to}114{\to}3{\to}\mathbf{3}$ & .0100 & $-.0025$ ($\mathbf{1.28}$, $p{=}.030$) & $.0172$ \\
+\texttt{breast\_cancer\_gse42568\_up} & GEO Welch $t$ & 2,335 & 16.2 & $1099{\to}109{\to}2{\to}\mathbf{4}$ & .0100 & $.0062$ ($\mathbf{2.17}$, $p{=}5{\times}10^{-6}$) & $.0179$ \\
+\midrule
+\texttt{sc\_ifnb\_cd14\_mono} (paired) & Donor Paired PB & 1,596 & 14.8 & $1229{\to}119{\to}2{\to}\mathbf{5}$ & .0050 & $.0100$ ($\mathbf{3.04}$, $p{=}3{\times}10^{-7}$) & $.0264$ \\
+\texttt{sc\_ifnb\_cd14\_mono} (naive) & Naive Cell-Lvl & 1,596 & 16.1 & $1229{\to}116{\to}2{\to}\mathbf{3}$ & .0050 & $.0101$ ($\mathbf{3.06}$, $p{=}9{\times}10^{-8}$) & $.0243$ \\
+\texttt{sc\_ifnb\_cd4\_t} (paired) & Donor Paired PB & 1,616 & 10.8 & $1224{\to}118{\to}2{\to}\mathbf{3}$ & .0050 & $.0024$ ($\mathbf{2.94}$, $p{=}1{\times}10^{-5}$) & $.0124$ \\
+\texttt{sc\_ifnb\_b\_cells} (paired) & Donor Paired PB & 1,457 & 9.2 & $1244{\to}110{\to}1{\to}\mathbf{3}$ & .0050 & $.0025$ ($1.34$, $p{=}.12$) & $.0160$ \\
+\texttt{sc\_ifnb\_nk\_cells} (paired) & Donor Paired PB & 1,381 & 8.7 & $1242{\to}116{\to}1{\to}\mathbf{2}$ & .0050 & $.0078$ ($\mathbf{1.66}$, $p{=}.015$) & $.0195$ \\
+\midrule
+\texttt{sc\_pd\_microglia\_up} (PB) & Donor PB (5v6) & 1,915 & 14.9 & $1166{\to}112{\to}0{\to}\mathbf{2}$ & .0199 & $\mathbf{.0057}$ ($\mathbf{1.39}$, $p{=}.015$) & $.0024$ \\
+\texttt{sc\_pd\_microglia\_up} (naive) & Naive Cell-Lvl & 1,915 & 19.0 & $1166{\to}116{\to}1{\to}\mathbf{0}$ & .0050 & $-.0057$ ($1.07$, $p{=}.60$) & $.0167$ \\
+\texttt{sc\_pd\_oligodend\_up} (PB) & Donor PB (5v6) & 2,081 & 12.9 & $1123{\to}108{\to}0{\to}\mathbf{1}$ & .0398 & $\mathbf{.0070}$ ($1.07$, $p{=}.67$) & $-.0035$ \\
+\emph{8 other PD snRNA directions} & Donor PB (5v6) & $\sim$2k & 10--13 & $\sim 1140{\to}109{\to}0{\to}\mathbf{0}$ & $.03$--$.68$ & $-.0059$ to $.0063$ & $-.0075$ to $.0115$ \\
+\midrule
+\texttt{csd\_ifnb\_pan\_immune} & CSD ($\ge 3$ types) & 1,276 & 7.6 & $1234{\to}114{\to}3{\to}\mathbf{4}$ & .0050 & $.0101$ ($\mathbf{1.66}$, $p{=}.020$) & $.0223$ \\
+\texttt{csd\_ifnb\_myeloid\_only} & CSD Set Diff. & 1,276 & 5.4 & $1234{\to}110{\to}0{\to}\mathbf{0}$ & .9502 & $-.0013$ ($0.98$, $p{=}1.0$) & $.0027$ \\
+\texttt{csd\_ifnb\_lymphoid\_only} & CSD Set Diff. & 1,276 & 7.8 & $1234{\to}111{\to}0{\to}\mathbf{0}$ & .5672 & $-.0004$ ($0.87$, $p{=}.53$) & $.0041$ \\
+\emph{3 PD midbrain CSD diffs} & CSD Set Diff. & $\sim$1.8k & 6--14 & $\sim 1185{\to}109{\to}0{\to}\mathbf{0}$ & $.58$--$.97$ & $-.0056$ to $-.0007$ & $-.0016$ to $.0039$ \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+\subsection{Orthogonal Mechanistic Hypotheses in Bulk Cancer and Neurodegeneration}
+A clear, honest division of labor emerges between flat GO and structured GO-CAMs (Table~\ref{tab:summary-all} and Figure~\ref{fig:forest}): flat ontology-closed SEGS achieves higher raw model-grouped CV WRAcc on most cohorts by selecting broad compartment or process terms covering $30\%$--$50\%$ of genes (e.g., \texttt{GO:0005634 nucleus} in \texttt{Breast Cancer} and \texttt{ALL-up}, \texttt{GO:0008152 metabolic process} in \texttt{AD-down}). By contrast, GO-CAM relational SD isolates \textbf{compact, higher-precision causal-partner mechanisms ($5\%$--$22\%$ coverage) with very low Jaccard overlap ($0.07$--$0.27$) against the top flat GO term} that remain strongly significant after joint study-bias and flat-GO adjustment:
+\begin{itemize}[leftmargin=1.6em,itemsep=2pt]
+  \item \textbf{Lung Adenocarcinoma Poor Outcome (\texttt{lung\_boston}):} Whereas flat GO flags \texttt{extracellular exosome}, GO-CAM SD extracts \texttt{edge\_partner\_bp(E, protein\_metabolism)} ($\mathrm{OR}_{\mathrm{adj}}=2.45, p=9.9{\times}10^{-5}$, $\mathrm{Jaccard}=0.081$: \texttt{YY1}, \texttt{LZTR1}, \texttt{CASP4}, \texttt{IRS1}, \texttt{CCNB1}, \texttt{FOXM1}, \texttt{ACLY}) and slightly edges flat GO on model-grouped CV ($0.0045$ vs.\ $0.0041$).
+  \item \textbf{Breast Cancer (\texttt{GSE42568}):} Achieves strong model-grouped out-of-fold generalization ($\mathrm{OOF\ OR}=2.17, p=5.1{\times}10^{-6}$), isolating \texttt{act\_mf\_slim(A, molecular\_adaptor)} ($\mathrm{OR}_{\mathrm{adj}}=1.72, p=5.4{\times}10^{-4}$, $\mathrm{Jaccard}=0.168$: \texttt{CDC20}, \texttt{TPX2}, \texttt{ATG16L1}, \texttt{CDK5RAP3}) and \texttt{edge\_partner\_cc(E, nucleus)} ($\mathrm{OR}_{\mathrm{adj}}=1.58, p=0.0053$: \texttt{ADAR}, \texttt{XPO1}, \texttt{CDC20}, \texttt{FOXM1}).
+  \item \textbf{Leukemia Lineage Contrast (\texttt{AML-up} vs.\ \texttt{ALL-up}):} Both generalize out-of-fold ($\mathrm{OOF\ OR}=1.45, p=0.014$ and $1.51, p=0.010$): \texttt{AML-up} enriches for causal edges to \texttt{hydrolase} ($\mathrm{OR}_{\mathrm{adj}}=2.06, p=1.2{\times}10^{-4}$, $\mathrm{Jaccard}=0.120$: \texttt{CRHR1}, \texttt{PLCB2}, \texttt{PLAUR}, \texttt{MAN2C1}) and \texttt{plasma\_membrane} partners, whereas \texttt{ALL-up} enriches for causal edges to \texttt{chromosome} ($\mathrm{OR}_{\mathrm{adj}}=2.04, p=0.0010$, $\mathrm{Jaccard}=0.170$: \texttt{CUL5}, \texttt{TERF2}, \texttt{USP10}, \texttt{PARP1}, \texttt{EZH2}, \texttt{SKP2}) and \texttt{protein\_kinase} partners (\texttt{CD19}, \texttt{MAP3K7}, \texttt{CREB1}).
+  \item \textbf{Alzheimer's Brain (\texttt{GSE5281}):} \texttt{AD-up} enriches for \emph{direct negative causal regulation} (\texttt{edge\_relation(E, direct\_neg\_reg)}: $\mathrm{OR}_{\mathrm{adj}}=1.45, p=0.0018$: \texttt{CFLAR}, \texttt{TFEB}, \texttt{CXCR4}, \texttt{NFKBIA}, \texttt{CASP6}, \texttt{FOXO1}, \texttt{TNFRSF10B}), while \texttt{AD-down} generalizes out-of-fold ($\mathrm{OOF\ OR}=1.28, p=0.030$) and enriches for \texttt{edge\_partner\_mf(E, molecular\_adaptor)} ($\mathrm{OR}_{\mathrm{adj}}=1.56, p=1.9{\times}10^{-4}$, $\mathrm{Jaccard}=0.187$: \texttt{YWHAZ}, \texttt{RRAGA}, \texttt{MICU1}, \texttt{UBE2N}, \texttt{RAB11A}).
+\end{itemize}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_orthogonal_mechanisms_forest.pdf}
+  \caption{Forest plot of confounder-adjusted Odds Ratios (95\% CI, adjusted jointly for gene annotation density and the top flat GO term) across representative Stage-4 validated GO-CAM Prolog rules. Right-hand annotations report adjusted $p$-values and Jaccard overlap $J$ against the top flat GO term ($J = 0.07$--$0.27$).}
+  \label{fig:forest}
+\end{figure}
+
+\subsection{Single-Cell Donor Pseudoreplication and Human Parkinson's Midbrain (\texttt{GSE157783})}
+Our two single-cell atlases demonstrate why donor-level aggregation is essential for relational subgroup discovery (Figure~\ref{fig:donor-pd}):
+\begin{enumerate}[leftmargin=1.6em,itemsep=2pt]
+  \item \textbf{Unpaired Case-Control snRNA-seq Suffers $3.0\times$--$9.1\times$ Pseudoreplication Inflation:} In paired Kang et al.\ \texttt{CD14+ Monocytes} (where every donor appears in both control and stimulated arms), naive cell-level DE inflates $p < 0.05$ counts by only $1.22\times$ ($1{,}577$ vs.\ $1{,}291$ genes; top-12\% Jaccard $0.798$). By contrast, in unpaired case-control human Parkinson's midbrain snRNA-seq (\texttt{GSE157783}, 5 PD vs.\ 6 Control donors, where donor \texttt{PD5} alone contributes $1{,}153$ microglia vs.\ $109$ in \texttt{C3}---a $10.6\times$ imbalance), ignoring donor inflates $p < 0.05$ PD-up counts by \textbf{$9.06\times$ in Microglia} ($5{,}698$ vs.\ $629$, Jaccard $0.316$), \textbf{$8.62\times$ in Excitatory neurons} ($6{,}546$ vs.\ $759$, $J=0.346$), \textbf{$8.48\times$ in Inhibitory neurons} ($4{,}714$ vs.\ $556$, $J=0.337$), \textbf{$7.21\times$ in Oligodendrocytes} ($7{,}790$ vs.\ $1{,}081$, $J=0.388$), and \textbf{$3.04\times$ in Astrocytes} ($3{,}056$ vs.\ $1{,}004$, $J=0.433$).
+  \item \textbf{Donor Pseudobulk Recovers Validated PD Microglial Causal Signaling; Naive DE Collapses:} Under donor-level pseudobulk ($n=11$ donors), \texttt{sc\_pd\_microglia\_up} \textbf{outperforms Flat-GO SEGS on model-grouped CV} ($0.0057$ vs.\ $0.0024$, pooled $\mathrm{OOF\ OR}=1.39, p=0.0155$, $p_{\mathrm{DFD}}=0.0199$) and discovers a two-table foreign-key-joined Prolog rule:
+\begin{lstlisting}[language=Prolog]
+subgroup(X) :- has_gocam_activity(X, A), act_cc_slim(A, cytoplasm),
+    has_causal_edge(A, E), edge_direction(E, outgoing_to_target).
+\end{lstlisting}
+  ($249$ genes, $22.5\%$ vs.\ $14.9\%$, $\mathrm{OR}_{\mathrm{adj}}=1.53, p=0.023$, $\mathrm{Jaccard}=0.194$ vs.\ flat \texttt{regulation of immune response}: \texttt{CFLAR}, \texttt{SOS1}, \texttt{PRKRA}, \texttt{KCMF1}, \texttt{JAK1}, \texttt{TRIM32}, \texttt{KLHL6}, \texttt{DAB2IP}). Conversely, when donor identity is ignored (\texttt{sc\_pd\_microglia\_up\_naive}), model-grouped CV collapses to $-0.0057$ ($\mathrm{OOF\ OR}=1.07, p=0.60$), and its top candidate (\texttt{COUNT(gene\_product) >= 3}) is a pure annotation-density artifact rejected by Stage~4 ($\mathrm{OR}_{\mathrm{adj}}=1.30, p=0.226 \implies 0$ rules). \texttt{Oligodendrocytes PD-up} yields one borderline donor-pseudobulk rule (\texttt{COUNT(gene\_product) >= 2}, $\mathrm{OR}_{\mathrm{adj}}=1.44, p=0.0496$), while all eight remaining PD midbrain cell-type directions cleanly return $0$ validated rules.
+\end{enumerate}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_donor_pseudoreplication_and_pd.pdf}
+  \caption{(a)~Donor pseudoreplication inflation (ratio of naive cell-level to donor-pseudobulk $p < 0.05$ genes) and top-12\% gene Jaccard $J$ across paired PBMC scRNA-seq ($1.2\times$) vs.\ unpaired case-control PD midbrain snRNA-seq ($3.0\times$--$9.1\times$). (b)~Downstream impact on GO-CAM subgroup discovery in PD Microglia: donor pseudobulk generalizes out-of-fold ($\mathrm{OOF\ OR}=1.39, p=0.015$, 2 validated causal rules), whereas naive cell-level DE collapses ($\mathrm{MG\text{-}CV}=-0.0057$, 0 validated rules).}
+  \label{fig:donor-pd}
+\end{figure}
+
+\subsection{Cell-Type Immune Divergence and Contrasting Subgroup Discovery (CSD)}
+In Kang et al.\ (\texttt{GSE96583}, 8 paired donors), Reactome GSEA returns the identical top pathway (\texttt{Interferon alpha/beta signaling}) across all four immune cell types. Under donor-paired pseudobulk, GO-CAM SD exposes distinct lineage-associated causal motifs alongside the shared interferon core (Figure~\ref{fig:forest}):
+\begin{itemize}[leftmargin=1.6em,itemsep=1pt]
+  \item \textbf{CD14+ Monocytes} ($\mathrm{OOF\ OR}=3.04, p=2.6{\times}10^{-7}$): multi-model plasma-membrane receptors (\texttt{COUNT(plasma\_membrane) >= 2}: $\mathrm{OR}_{\mathrm{adj}}=2.43, p=4.7{\times}10^{-4}$, $J=0.091$: \texttt{LYN}, \texttt{CD69}, \texttt{HAVCR2}, \texttt{CCR1}, \texttt{NINJ1}, \texttt{CD80}, \texttt{RIPK2}, \texttt{JAK2}) and \texttt{upstream\_activator} ($\mathrm{OR}_{\mathrm{adj}}=1.46, p=0.017$)---both missed when naive cell-level DE ignores donor pairing.
+  \item \textbf{CD4 T cells} ($\mathrm{OOF\ OR}=2.94, p=1.2{\times}10^{-5}$): two-predicate cytoplasmic protein-metabolism causal partners (\texttt{edge\_partner\_bp(protein\_metabolism), edge\_partner\_cc(cytoplasm)}: $\mathrm{OR}_{\mathrm{adj}}=3.31, p=3.0{\times}10^{-5}$, $J=0.072$: \texttt{HERC5}, \texttt{IRF7}, \texttt{ISG15}, \texttt{UBE2L6}, \texttt{IFIT1/2/3}, \texttt{CASP1}).
+  \item \textbf{NK cells} ($\mathrm{OOF\ OR}=1.66, p=0.015$): peptidase causal partners ($\mathrm{OR}_{\mathrm{adj}}=3.58, p=1.1{\times}10^{-5}$, $J=0.096$, led by cytotoxic \texttt{PRF1} [Perforin-1], \texttt{TAP1}, \texttt{STAT1}, \texttt{USP18}, \texttt{AIM2}).
+\end{itemize}
+
+Finally, applying Langohr et al.'s~\cite{langohr2013csd} \textbf{Contrasting Subgroup Discovery} across cell types delivers an instructive statistical boundary (Table~\ref{tab:summary-all}): the \textbf{Pan-Immune Shared Core} ($\ge 3$ cell types) validates strongly ($4$ rules, $\mathrm{OOF\ OR}=1.66, p=0.020$, led by cytoplasmic protein-metabolism partners at $\mathrm{OR}_{\mathrm{adj}}=4.21, p=1.7{\times}10^{-5}, J=0.085$), whereas \textbf{all five strict set-difference CSD contrasts} (\texttt{myeloid\_only}, \texttt{lymphoid\_only}, and the three PD cell-type subtractions) yield \textbf{0 validated rules} ($p_{\mathrm{DFD}} = 0.57$--$0.97$). Even when an isolated candidate looks intriguing post-hoc (e.g., \texttt{act\_cc\_slim(A, lysosome)} in \texttt{csd\_ifnb\_myeloid\_only} gives $\mathrm{OR}_{\mathrm{adj}}=3.77, p=0.0028$), hard set subtraction reduces positive prevalence to $5.4\%$ ($69$ genes), leaving its WRAcc ($0.0035$) well below the 110-candidate DFD 95th percentile ($0.0087$). Search-corrected DFD validation thus prevents chasing small-sample subtraction artifacts.
+
+% ============================================================================
+\section{Discussion and Limitations}
+\label{sec:discussion}
+
+Our multi-cohort audit establishes three practical conclusions for functional genomics. First, \textbf{fast symbolic relational propositionalization (\texttt{Cross2} + \texttt{Cond-Agg}) coupled with our four-stage rule-count control pipeline} turns production human GO-CAMs into a practical, laptop-scale hypothesis generator ($<8$~s/cohort, $0$--$5$ Prolog rules) without needing opaque neural architectures. Second, \textbf{GO-CAM relational SD complements rather than replaces GSEA and flat GO}: flat GO dominates broad high-coverage WRAcc shifts and full-genome recall (production human GO-CAMs currently cover $2{,}469$ genes, or $\sim 16\%$--$23\%$ of expressed/GO-annotated genes), whereas GO-CAM rules surface orthogonal causal-partner and complex-topology hypotheses ($J = 0.07$--$0.27$) that survive study-bias and flat-GO adjustment. Third, \textbf{donor-level pseudobulk aggregation is mandatory in case-control snRNA-seq}, where ignoring donor identity inflates DE counts up to $9.1\times$ and replaces genuine microglial causal-signaling rules with study-bias artifacts.
+
+Three limitations remain clear: (1)~current human GO-CAM genome coverage limits recall on poorly curated pathways; (2)~Stage-4 multivariable adjustment evaluates selected rules in-sample on the cohort used for discovery, so all reported rules should be treated as \emph{confounder-adjusted biological hypotheses requiring independent cohort validation}; and (3)~hard set-difference CSD loses statistical power when positive prevalence drops below $\sim 8\%$, motivating continuous multi-cell-type interaction modeling and soft scientific language bias (directly penalizing study bias and nuisance covariates during search) as promising next steps.
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}

@@ -556,6 +556,377 @@ def load_kang2018_single_cell_contrasts(
     return contrasts, audit_info
 
 
+# ---------------------------------------------------------------------------
+# 4. Real Human Midbrain Parkinson's snRNA-seq (Smajic et al., Brain 2022, GSE157783)
+#    41,435 nuclei across 11 human donors (5 Idiopathic PD vs 6 Control)
+#    Streams the 123 MB UMI matrix in ONE memory-light pass and caches donor pseudobulks!
+# ---------------------------------------------------------------------------
+def load_smajic2022_pd_midbrain_contrasts(
+    cache_dir: Path = COHORTS_DIR / "single_cell",
+    cell_types: Sequence[str] = ("Microglia", "Astrocytes", "Oligodendrocytes", "Excitatory", "Inhibitory"),
+    top_pct: float = 0.12,
+) -> Tuple[List[ExpressionContrast], Dict[str, Any]]:
+    """Load Smajic et al. (Brain, 2022) GSE157783 human midbrain PD snRNA-seq (5 PD vs 6 Ctrl).
+
+    Computes donor-level pseudobulk DE (n=11 independent donors) per cell type AND naive
+    cell-level DE (ignoring donor) on Microglia & Oligodendrocytes to audit pseudoreplication.
+    """
+    sc_dir = cache_dir / "gse157783"
+    cell_tar = sc_dir / "cell.tar.gz"
+    genes_tar = sc_dir / "genes.tar.gz"
+    umi_tar = sc_dir / "UMI.tar.gz"
+    gmap_path = cache_dir / "gse96583" / "GSE96583_batch2.genes.tsv.gz"
+    if not (cell_tar.exists() and genes_tar.exists() and umi_tar.exists() and gmap_path.exists()):
+        return [], {}
+
+    pb_cache = sc_dir / "pseudobulk_cache.npz"
+    with tarfile.open(cell_tar, "r:gz") as tf:
+        cells_df = pd.read_csv(tf.extractfile("IPDCO_hg_midbrain_cell.tsv"), sep="\t")
+    with tarfile.open(genes_tar, "r:gz") as tf:
+        genes_df = pd.read_csv(tf.extractfile("IPDCO_hg_midbrain_genes.tsv"), sep="\t")
+    gmap_df = pd.read_csv(gmap_path, sep="\t", header=None)
+    ensg2sym = dict(zip(gmap_df[0].astype(str), gmap_df[1].astype(str)))
+
+    donors = sorted(cells_df["patient"].astype(str).unique().tolist())
+    pd_donors = [d for d in donors if d.startswith("PD")]
+    ctrl_donors = [d for d in donors if not d.startswith("PD")]
+    ct_list = list(cell_types)
+    n_ct = len(ct_list)
+    n_don = len(donors)
+
+    if pb_cache.exists():
+        npz = np.load(pb_cache, allow_pickle=True)
+        gene_syms = npz["gene_syms"].astype(str)
+        pb_counts = npz["pb_counts"]          # (n_genes, n_ct, n_don)
+        naive_sum_pd = npz["naive_sum_pd"]    # (n_genes, n_ct)
+        naive_sq_pd = npz["naive_sq_pd"]
+        naive_n_pd = npz["naive_n_pd"]        # (n_ct,)
+        naive_sum_ct = npz["naive_sum_ct"]
+        naive_sq_ct = npz["naive_sq_ct"]
+        naive_n_ct = npz["naive_n_ct"]
+    else:
+        print("  [Smajic 2022 GSE157783] Streaming 41,435 midbrain nuclei -> donor pseudobulk cache...", flush=True)
+        gene_syms_all = genes_df["gene"].astype(str).map(ensg2sym).fillna("").to_numpy()
+        keep_g = np.array([len(s) > 0 for s in gene_syms_all], dtype=bool)
+        gene_syms = gene_syms_all[keep_g]
+        n_keep = int(keep_g.sum())
+
+        bc_to_meta = {
+            str(r["barcode"]): (str(r["cell_ontology"]), str(r["patient"]))
+            for _, r in cells_df.iterrows()
+        }
+        ct_to_i = {c: i for i, c in enumerate(ct_list)}
+        don_to_i = {d: i for i, d in enumerate(donors)}
+
+        pb_counts = np.zeros((n_keep, n_ct, n_don), dtype=np.float64)
+        naive_sum_pd = np.zeros((n_keep, n_ct), dtype=np.float64)
+        naive_sq_pd = np.zeros((n_keep, n_ct), dtype=np.float64)
+        naive_sum_ct = np.zeros((n_keep, n_ct), dtype=np.float64)
+        naive_sq_ct = np.zeros((n_keep, n_ct), dtype=np.float64)
+
+        with tarfile.open(umi_tar, "r:gz") as tf:
+            f = tf.extractfile("IPDCO_hg_midbrain_UMI.tsv")
+            header_bcs = f.readline().decode("utf-8").rstrip("\n").split("\t")
+            n_cols = len(header_bcs)
+            # Map each cell column to (ct_idx, donor_idx, is_pd)
+            col_ct = np.full(n_cols, -1, dtype=np.int16)
+            col_don = np.full(n_cols, -1, dtype=np.int16)
+            col_pd = np.zeros(n_cols, dtype=bool)
+            for j, bc in enumerate(header_bcs):
+                meta = bc_to_meta.get(bc)
+                if meta is not None and meta[0] in ct_to_i:
+                    col_ct[j] = ct_to_i[meta[0]]
+                    col_don[j] = don_to_i[meta[1]]
+                    col_pd[j] = meta[1].startswith("PD")
+
+            # Precompute cell indices per (ct, donor) and per (ct, pd/ctrl)
+            group_cols: Dict[Tuple[int, int], np.ndarray] = {}
+            for ci in range(n_ct):
+                for di in range(n_don):
+                    idx = np.where((col_ct == ci) & (col_don == di))[0]
+                    if len(idx) > 0:
+                        group_cols[(ci, di)] = idx
+
+            pd_cols = [np.where((col_ct == ci) & col_pd)[0] for ci in range(n_ct)]
+            ct_cols = [np.where((col_ct == ci) & (~col_pd))[0] for ci in range(n_ct)]
+            naive_n_pd = np.array([len(a) for a in pd_cols], dtype=np.int64)
+            naive_n_ct = np.array([len(a) for a in ct_cols], dtype=np.int64)
+
+            # First pass? Actually computing log1p(UMI) directly for cell-level naive stats avoids 2 passes
+            # while pb_counts stores exact raw UMI sums per (gene, cell_type, donor) for exact CPM!
+            out_row = 0
+            for raw_idx, raw_line in enumerate(f):
+                if raw_idx >= len(keep_g):
+                    break
+                if not keep_g[raw_idx]:
+                    continue
+                arr = np.fromstring(raw_line.decode("ascii"), sep="\t", dtype=np.float32)
+                if len(arr) != n_cols:
+                    # Fallback if leading gene column exists
+                    arr = arr[-n_cols:]
+                for (ci, di), idx in group_cols.items():
+                    pb_counts[out_row, ci, di] = float(arr[idx].sum())
+                # Log1p raw UMI cell-level moments for naive pseudoreplication audit
+                log_arr = np.log1p(arr)
+                for ci in range(n_ct):
+                    p_i = pd_cols[ci]
+                    c_i = ct_cols[ci]
+                    if len(p_i) > 0:
+                        v = log_arr[p_i]
+                        naive_sum_pd[out_row, ci] = float(v.sum())
+                        naive_sq_pd[out_row, ci] = float(np.dot(v, v))
+                    if len(c_i) > 0:
+                        v = log_arr[c_i]
+                        naive_sum_ct[out_row, ci] = float(v.sum())
+                        naive_sq_ct[out_row, ci] = float(np.dot(v, v))
+                out_row += 1
+
+        np.savez_compressed(
+            pb_cache,
+            gene_syms=gene_syms,
+            pb_counts=pb_counts,
+            naive_sum_pd=naive_sum_pd,
+            naive_sq_pd=naive_sq_pd,
+            naive_n_pd=naive_n_pd,
+            naive_sum_ct=naive_sum_ct,
+            naive_sq_ct=naive_sq_ct,
+            naive_n_ct=naive_n_ct,
+        )
+        print(f"  [Smajic 2022 GSE157783] Cached donor pseudobulks ({n_keep} mapped genes x {n_ct} cell types x {n_don} donors)", flush=True)
+
+    pd_d_idx = np.array([i for i, d in enumerate(donors) if d.startswith("PD")], dtype=np.int64)
+    ct_d_idx = np.array([i for i, d in enumerate(donors) if not d.startswith("PD")], dtype=np.int64)
+
+    contrasts: List[ExpressionContrast] = []
+    audit_info: Dict[str, Any] = {
+        "n_total_nuclei": int(len(cells_df)),
+        "n_pd_donors": len(pd_donors),
+        "n_ctrl_donors": len(ctrl_donors),
+        "pd_donors": pd_donors,
+        "ctrl_donors": ctrl_donors,
+        "per_cell_type_donor_audit": {},
+    }
+
+    for ci, ct in enumerate(ct_list):
+        counts_ct = pb_counts[:, ci, :]  # (n_genes, n_don)
+        lib = np.maximum(counts_ct.sum(axis=0, keepdims=True), 1.0)
+        cpm = np.log1p(1e6 * counts_ct / lib)
+        expressed = (counts_ct > 0).sum(axis=1) >= 4
+        X_pd = cpm[expressed][:, pd_d_idx]
+        X_ct = cpm[expressed][:, ct_d_idx]
+        t_stat, p_val = stats.ttest_ind(X_pd, X_ct, axis=1, equal_var=False)
+        t_stat = np.nan_to_num(t_stat, nan=0.0)
+        p_val = np.nan_to_num(p_val, nan=1.0)
+        exp_syms = gene_syms[expressed]
+
+        ct_slug = re.sub(r"[^a-z0-9]+", "_", ct.lower()).strip("_")
+
+        for direction, sign in (("up", 1.0), ("down", -1.0)):
+            sc_arr = sign * t_stat
+            df_pb = pd.DataFrame({"gene_symbol": exp_syms, "score": sc_arr, "p_value": p_val})
+            df_pb = df_pb.loc[df_pb.groupby("gene_symbol")["score"].apply(lambda s: s.abs().idxmax())].reset_index(drop=True)
+            thr = float(np.quantile(df_pb["score"], 1.0 - top_pct))
+            df_pb["y"] = (df_pb["score"] >= thr).astype(np.int64)
+            contrasts.append(
+                ExpressionContrast(
+                    name=f"sc_pd_{ct_slug}_{direction}_donor_pb",
+                    domain="single_cell_pd",
+                    description=f"Smajic 2022 Human Midbrain {ct}: PD vs Ctrl ({direction.upper()}, Donor Pseudobulk, 5 PD vs 6 Ctrl)",
+                    df=df_pb,
+                    n_pos_samples=len(pd_donors),
+                    n_neg_samples=len(ctrl_donors),
+                    de_method="donor_pseudobulk",
+                    notes=f"{int(naive_n_pd[ci])} PD nuclei vs {int(naive_n_ct[ci])} Ctrl nuclei collapsed to 11 donors",
+                )
+            )
+
+        # Compute naive cell-level pseudoreplication audit for every cell type
+        npd_c = int(naive_n_pd[ci])
+        nct_c = int(naive_n_ct[ci])
+        mu_p = naive_sum_pd[expressed, ci] / max(1, npd_c)
+        mu_c = naive_sum_ct[expressed, ci] / max(1, nct_c)
+        var_p = np.maximum(naive_sq_pd[expressed, ci] / max(1, npd_c) - mu_p ** 2, 1e-8)
+        var_c = np.maximum(naive_sq_ct[expressed, ci] / max(1, nct_c) - mu_c ** 2, 1e-8)
+        t_nv = (mu_p - mu_c) / np.sqrt(var_p / max(1, npd_c) + var_c / max(1, nct_c))
+        p_nv = 2.0 * stats.norm.sf(np.abs(t_nv))
+
+        n_sig_pb = int(((t_stat > 0) & (p_val < 0.05)).sum())
+        n_sig_nv = int(((t_nv > 0) & (p_nv < 0.05)).sum())
+        top_pb_set = set(exp_syms[t_stat >= np.quantile(t_stat, 1.0 - top_pct)])
+        top_nv_set = set(exp_syms[t_nv >= np.quantile(t_nv, 1.0 - top_pct)])
+        jacc = len(top_pb_set & top_nv_set) / max(1, len(top_pb_set | top_nv_set))
+        audit_info["per_cell_type_donor_audit"][ct] = {
+            "n_pd_nuclei": npd_c,
+            "n_ctrl_nuclei": nct_c,
+            "n_up_p05_naive_pseudoreplicated": n_sig_nv,
+            "n_up_p05_donor_pseudobulk": n_sig_pb,
+            "pseudoreplication_inflation_factor": round(n_sig_nv / max(1, n_sig_pb), 2),
+            "top12pct_jaccard_naive_vs_donor_pb": round(jacc, 3),
+        }
+
+        if ct == "Microglia":
+            df_nv = pd.DataFrame({"gene_symbol": exp_syms, "score": t_nv, "p_value": p_nv})
+            df_nv = df_nv.loc[df_nv.groupby("gene_symbol")["score"].apply(lambda s: s.abs().idxmax())].reset_index(drop=True)
+            thr_nv = float(np.quantile(df_nv["score"], 1.0 - top_pct))
+            df_nv["y"] = (df_nv["score"] >= thr_nv).astype(np.int64)
+            contrasts.append(
+                ExpressionContrast(
+                    name="sc_pd_microglia_up_naive_unadjusted",
+                    domain="single_cell_pd",
+                    description="Smajic 2022 Human Midbrain Microglia: PD-up (Naive Cell-Level, Donor Ignored)",
+                    df=df_nv,
+                    n_pos_samples=npd_c,
+                    n_neg_samples=nct_c,
+                    de_method="naive_cell_level",
+                    notes=f"Pseudoreplicated {npd_c} vs {nct_c} microglia ignoring 11 donors (PD5 10.6x imbalance)",
+                )
+            )
+
+    return contrasts, audit_info
+
+
+# ---------------------------------------------------------------------------
+# 5. Contrasting Subgroup Discovery (CSD, Langohr et al. 2013) Across Cell Types!
+#    Builds explicit set-difference contrast targets (e.g., Monocyte-specific minus
+#    Lymphoid-shared IFN-beta response; Microglia-specific minus Glia/Neuron PD response)
+# ---------------------------------------------------------------------------
+def build_celltype_csd_contrasts(
+    existing_contrasts: Sequence[ExpressionContrast],
+) -> List[ExpressionContrast]:
+    """Construct Langohr et al. (2013) Contrasting Subgroup Discovery targets across cell types."""
+    by_name = {c.name: c for c in existing_contrasts}
+    csd_out: List[ExpressionContrast] = []
+
+    def _make_diff_contrast(
+        name: str,
+        domain: str,
+        description: str,
+        pos_names: Sequence[str],
+        exclude_names: Sequence[str],
+        min_pos_hits: int = 1,
+    ) -> Optional[ExpressionContrast]:
+        if not all(n in by_name for n in list(pos_names) + list(exclude_names)):
+            return None
+        # Universe = intersection of expressed genes across all involved cell types
+        dfs = [by_name[n].df.set_index("gene_symbol") for n in list(pos_names) + list(exclude_names)]
+        common = sorted(set.intersection(*(set(d.index) for d in dfs)))
+        if len(common) < 200:
+            return None
+
+        pos_count = np.zeros(len(common), dtype=np.int64)
+        pos_score = np.zeros(len(common), dtype=np.float64)
+        for pn in pos_names:
+            d = by_name[pn].df.set_index("gene_symbol").loc[common]
+            pos_count += d["y"].to_numpy(dtype=np.int64)
+            pos_score += d["score"].to_numpy(dtype=np.float64) / len(pos_names)
+
+        exc_any = np.zeros(len(common), dtype=bool)
+        exc_score = np.zeros(len(common), dtype=np.float64)
+        for en in exclude_names:
+            d = by_name[en].df.set_index("gene_symbol").loc[common]
+            exc_any |= d["y"].to_numpy(dtype=bool)
+            exc_score = np.maximum(exc_score, d["score"].to_numpy(dtype=np.float64))
+
+        y_csd = ((pos_count >= min_pos_hits) & (~exc_any)).astype(np.int64)
+        # Contrast ranking score = pos_score - max(0, exc_score) for GSEA comparison
+        contrast_score = pos_score - np.maximum(0.0, exc_score) if exclude_names else pos_score
+        df_csd = pd.DataFrame(
+            {
+                "gene_symbol": common,
+                "score": contrast_score,
+                "p_value": np.where(y_csd == 1, 0.01, 0.50),
+                "y": y_csd,
+            }
+        )
+        return ExpressionContrast(
+            name=name,
+            domain=domain,
+            description=description,
+            df=df_csd,
+            n_pos_samples=by_name[pos_names[0]].n_pos_samples,
+            n_neg_samples=by_name[pos_names[0]].n_neg_samples,
+            de_method="csd_celltype_contrast",
+            notes=f"CSD set contrast: ({' & '.join(pos_names)}) MINUS ({' | '.join(exclude_names) or 'none'})",
+        )
+
+    # A. Kang 2018 Immune IFN-beta Cell-Type CSD (all donor-paired!)
+    mono = "sc_ifnb_cd14_monocytes_donor_paired"
+    cd4 = "sc_ifnb_cd4_t_cells_donor_paired"
+    bcell = "sc_ifnb_b_cells_donor_paired"
+    nk = "sc_ifnb_nk_cells_donor_paired"
+
+    for c in (
+        _make_diff_contrast(
+            "csd_ifnb_pan_immune_shared",
+            "csd_single_cell",
+            "CSD Shared Pan-Immune IFN-beta Core (>=3 of Mono, CD4 T, B, NK; donor-paired)",
+            pos_names=[mono, cd4, bcell, nk],
+            exclude_names=[],
+            min_pos_hits=3,
+        ),
+        _make_diff_contrast(
+            "csd_ifnb_myeloid_only",
+            "csd_single_cell",
+            "CSD Myeloid-Specific IFN-beta: CD14+ Monocytes MINUS (CD4 T | B | NK)",
+            pos_names=[mono],
+            exclude_names=[cd4, bcell, nk],
+            min_pos_hits=1,
+        ),
+        _make_diff_contrast(
+            "csd_ifnb_lymphoid_only",
+            "csd_single_cell",
+            "CSD Lymphoid-Specific IFN-beta: (CD4 T | B | NK) MINUS CD14+ Monocytes",
+            pos_names=[cd4, bcell, nk],
+            exclude_names=[mono],
+            min_pos_hits=1,
+        ),
+    ):
+        if c is not None:
+            csd_out.append(c)
+
+    # B. Smajic 2022 Parkinson's Midbrain Cell-Type CSD (all donor pseudobulk!)
+    mg_up = "sc_pd_microglia_up_donor_pb"
+    ast_up = "sc_pd_astrocytes_up_donor_pb"
+    oli_up = "sc_pd_oligodendrocytes_up_donor_pb"
+    exc_up = "sc_pd_excitatory_up_donor_pb"
+    exc_dn = "sc_pd_excitatory_down_donor_pb"
+    inh_dn = "sc_pd_inhibitory_down_donor_pb"
+    mg_dn = "sc_pd_microglia_down_donor_pb"
+    ast_dn = "sc_pd_astrocytes_down_donor_pb"
+    oli_dn = "sc_pd_oligodendrocytes_down_donor_pb"
+
+    for c in (
+        _make_diff_contrast(
+            "csd_pd_microglia_only_up",
+            "csd_single_cell_pd",
+            "CSD PD Microglia-Specific UP: Microglia MINUS (Astrocytes | Oligodendrocytes | Excitatory)",
+            pos_names=[mg_up],
+            exclude_names=[ast_up, oli_up, exc_up],
+            min_pos_hits=1,
+        ),
+        _make_diff_contrast(
+            "csd_pd_astrocyte_only_up",
+            "csd_single_cell_pd",
+            "CSD PD Astrocyte-Specific UP: Astrocytes MINUS (Microglia | Oligodendrocytes | Excitatory)",
+            pos_names=[ast_up],
+            exclude_names=[mg_up, oli_up, exc_up],
+            min_pos_hits=1,
+        ),
+        _make_diff_contrast(
+            "csd_pd_neuron_only_down",
+            "csd_single_cell_pd",
+            "CSD PD Neuron-Specific DOWN: (Excitatory | Inhibitory) MINUS (Microglia | Astrocytes | Oligodendrocytes)",
+            pos_names=[exc_dn, inh_dn],
+            exclude_names=[mg_dn, ast_dn, oli_dn],
+            min_pos_hits=1,
+        ),
+    ):
+        if c is not None:
+            csd_out.append(c)
+
+    return csd_out
+
+
 def download_all_cohorts(include_single_cell: bool = True) -> Dict[str, str]:
     """Download all missing Broad GSEA, NCBI GEO bulk (PD/AD/BC), and Kang 2018 single-cell files."""
     status: Dict[str, str] = {}
