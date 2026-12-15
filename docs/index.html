@@ -1,0 +1,1227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RelSQ — Differentiable Relational Subgroup Discovery with Executable Prolog Extraction</title>
+<style>
+  :root {
+    --bg: #fafaf8;
+    --surface: #ffffff;
+    --surface-2: #f3f4f8;
+    --ink: #171c26;
+    --muted: #556070;
+    --border: #e2e6ef;
+    --accent: #3b49df;
+    --accent-soft: #eef0ff;
+    --teal: #0d9488;
+    --teal-soft: #e6faf7;
+    --amber: #d97706;
+    --amber-soft: #fef5e7;
+    --rose: #dc2626;
+    --rose-soft: #fef0f0;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --serif: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+    --radius: 12px;
+    --shadow: 0 4px 20px rgba(23, 28, 38, 0.06);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  /* Sticky Nav */
+  .nav {
+    position: sticky; top: 0; z-index: 100;
+    background: rgba(250, 250, 248, 0.9);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+  .nav-inner {
+    max-width: 1120px; margin: 0 auto; padding: 12px 24px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand { font-weight: 800; font-size: 1.05rem; letter-spacing: -0.02em; color: var(--ink); display: flex; align-items: center; gap: 8px; }
+  .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); display: inline-block; }
+  .nav-links { display: flex; gap: 18px; font-size: 0.9rem; font-weight: 500; flex-wrap: wrap; }
+  .nav-links a { color: var(--muted); }
+  .nav-links a:hover { color: var(--accent); text-decoration: none; }
+  .nav-cta { display: flex; gap: 8px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 7px 14px; border-radius: 8px; font-size: 0.85rem; font-weight: 600;
+    border: 1px solid var(--border); background: var(--surface); color: var(--ink);
+    cursor: pointer; transition: all 0.15s ease;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
+  .btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn-primary:hover { background: #2d38bd; color: #fff; }
+  .btn-sm { padding: 5px 10px; font-size: 0.8rem; }
+
+  /* Hero */
+  .hero {
+    background: radial-gradient(circle at 18% 20%, rgba(59, 73, 223, 0.08), transparent 45%),
+                radial-gradient(circle at 82% 25%, rgba(13, 148, 136, 0.08), transparent 45%),
+                var(--bg);
+    border-bottom: 1px solid var(--border);
+    padding: 64px 24px 52px;
+  }
+  .container { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  .hero .container { max-width: 960px; }
+  .kicker {
+    display: inline-block; padding: 4px 12px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent);
+    font-size: 0.78rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+    margin-bottom: 16px;
+  }
+  h1 {
+    font-family: var(--serif); font-size: clamp(2rem, 4vw, 3rem);
+    line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 18px; color: var(--ink);
+  }
+  .subtitle { font-size: 1.12rem; color: var(--muted); max-width: 780px; margin: 0 0 22px; }
+  .meta-row { font-size: 0.9rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 26px; }
+  .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 34px; }
+
+  .stat-strip {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 14px;
+  }
+  .stat-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 16px 18px; box-shadow: var(--shadow);
+  }
+  .stat-num { font-size: 1.55rem; font-weight: 800; letter-spacing: -0.02em; color: var(--ink); }
+  .stat-num.accent { color: var(--accent); }
+  .stat-num.teal { color: var(--teal); }
+  .stat-num.amber { color: var(--amber); }
+  .stat-label { font-size: 0.8rem; color: var(--muted); margin-top: 4px; line-height: 1.35; }
+
+  /* Sections */
+  section { padding: 56px 0; border-bottom: 1px solid var(--border); }
+  section:last-of-type { border-bottom: none; }
+  h2 {
+    font-family: var(--serif); font-size: 1.85rem; letter-spacing: -0.015em;
+    margin: 0 0 10px; color: var(--ink);
+  }
+  h3 { font-size: 1.15rem; margin: 0 0 10px; color: var(--ink); }
+  .sec-lead { color: var(--muted); max-width: 780px; margin: 0 0 28px; font-size: 1.02rem; }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 24px; box-shadow: var(--shadow);
+  }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
+
+  /* Callouts */
+  .callout {
+    border-left: 4px solid var(--accent); background: var(--accent-soft);
+    padding: 14px 18px; border-radius: 0 10px 10px 0; margin: 18px 0; font-size: 0.94rem;
+  }
+  .callout.amber { border-left-color: var(--amber); background: var(--amber-soft); }
+  .callout.teal { border-left-color: var(--teal); background: var(--teal-soft); }
+
+  /* Tabs & Controls */
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+  .tab {
+    padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--surface); color: var(--muted); font-size: 0.88rem; font-weight: 600;
+    cursor: pointer; transition: all 0.15s ease;
+  }
+  .tab:hover { border-color: var(--accent); color: var(--accent); }
+  .tab.active, .tab.active:hover, .tab.active:focus { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+  .pill-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 14px; }
+  .pill {
+    padding: 5px 11px; border-radius: 999px; border: 1px solid var(--border);
+    background: var(--surface-2); color: var(--muted); font-size: 0.8rem; font-weight: 600; cursor: pointer;
+  }
+  .pill.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+
+  /* Interactive Simulator */
+  .sim-stage {
+    background: #fcfcfd; border: 1px solid var(--border); border-radius: 10px;
+    padding: 18px; position: relative; overflow-x: auto;
+  }
+  .sim-controls {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 12px; margin-bottom: 14px;
+  }
+  .step-dots { display: flex; gap: 6px; flex-wrap: wrap; }
+  .step-dot {
+    padding: 6px 11px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--surface); font-size: 0.8rem; font-weight: 600; color: var(--muted); cursor: pointer;
+  }
+  .step-dot.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+
+  .prolog-box {
+    font-family: var(--mono); font-size: 0.85rem; line-height: 1.55;
+    background: #141925; color: #e6edf7; padding: 14px 16px; border-radius: 10px;
+    overflow-x: auto; margin-top: 12px;
+  }
+  .pl-head { color: #7dd3fc; font-weight: 700; }
+  .pl-pred { color: #a7f3d0; }
+  .pl-var { color: #fcd34d; }
+  .pl-atom { color: #f9a8d4; }
+  .pl-com { color: #94a3b8; }
+
+  /* Sliders */
+  .slider-row { margin: 12px 0; }
+  .slider-head { display: flex; justify-content: space-between; font-size: 0.88rem; font-weight: 600; margin-bottom: 4px; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+
+  /* Charts & Tables */
+  .chart-wrap { width: 100%; overflow-x: auto; }
+  .chart-wrap svg { display: block; width: 100%; height: auto; }
+  .tooltip {
+    position: fixed; pointer-events: none; z-index: 999;
+    background: rgba(20, 25, 37, 0.95); color: #fff; padding: 8px 12px;
+    border-radius: 8px; font-size: 0.8rem; line-height: 1.4;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.2); display: none; max-width: 280px;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+  th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+  th { font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); background: var(--surface-2); white-space: nowrap; }
+  tr.clickable { cursor: pointer; transition: background 0.12s; }
+  tr.clickable:hover { background: var(--accent-soft); }
+  tr.selected { background: var(--accent-soft); font-weight: 600; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 0.82rem; }
+  .badge {
+    display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 700;
+  }
+  .badge-indigo { background: var(--accent-soft); color: var(--accent); }
+  .badge-teal { background: var(--teal-soft); color: var(--teal); }
+  .badge-amber { background: var(--amber-soft); color: var(--amber); }
+  .badge-rose { background: var(--rose-soft); color: var(--rose); }
+  .badge-gray { background: var(--surface-2); color: var(--muted); }
+
+  /* Code Copy Blocks */
+  .code-wrap { position: relative; }
+  pre {
+    background: #141925; color: #e6edf7; padding: 16px 18px; border-radius: 10px;
+    overflow-x: auto; font-family: var(--mono); font-size: 0.83rem; line-height: 1.55; margin: 0;
+  }
+  .copy-btn {
+    position: absolute; top: 10px; right: 10px; padding: 4px 10px; border-radius: 6px;
+    background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.2);
+    font-size: 0.75rem; font-weight: 600; cursor: pointer;
+  }
+  .copy-btn:hover { background: rgba(255,255,255,0.22); }
+
+  /* Decision Wizard */
+  .wizard-q { margin-bottom: 14px; }
+  .wizard-ans { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .wizard-out {
+    background: var(--teal-soft); border: 1px solid #99f6e4; border-radius: 10px;
+    padding: 16px 18px; margin-top: 14px;
+  }
+
+  footer { padding: 36px 24px; text-align: center; color: var(--muted); font-size: 0.86rem; background: var(--surface); border-top: 1px solid var(--border); }
+
+  @media (max-width: 720px) { .nav { position: static; } }
+  @keyframes pulseEdge {
+    0%, 100% { stroke-opacity: 0.35; stroke-width: 2; }
+    50% { stroke-opacity: 1; stroke-width: 4; }
+  }
+  .edge-pulse { animation: pulseEdge 1.4s ease-in-out infinite; }
+</style>
+</head>
+<body>
+<div id="tooltip" class="tooltip"></div>
+
+<nav class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="#top"><span class="brand-dot"></span>RelSQ &middot; Relational Subgroup Discovery</a>
+    <div class="nav-links">
+      <a href="#intuition">Core Idea</a>
+      <a href="#simulator">Algorithm Animation</a>
+      <a href="#wracc-lab">WRAcc Lab</a>
+      <a href="#results">Interactive Results</a>
+      <a href="#tutorial">Tutorial</a>
+      <a href="#decision">Decision Guide</a>
+    </div>
+    <div class="nav-cta">
+      <a class="btn btn-sm" href="https://github.com/samwalrus/transformer_propositionalization/blob/main/paper/main.pdf" target="_blank" rel="noopener">Read Paper (PDF)</a>
+      <a class="btn btn-primary btn-sm" href="https://github.com/samwalrus/transformer_propositionalization" target="_blank" rel="noopener">GitHub Repo</a>
+    </div>
+  </div>
+</nav>
+
+<header id="top" class="hero">
+  <div class="container">
+    <span class="kicker">Interactive Companion &amp; Tutorial</span>
+    <h1>Soft Predicate Invention &amp; Executable Prolog Rules from Multi-Table Relational Data</h1>
+    <p class="subtitle">
+      Can schema-masked Transformers and Relational Graph Neural Networks (<strong>RelSQ</strong>) replace combinatorial multi-table propositionalization for Subgroup Discovery? Explore the theory, watch message-passing &amp; leave-one-out occlusion build Prolog clauses live, and inspect every benchmark&mdash;including where classical baselines still win.
+    </p>
+    <div class="meta-row">
+      <span><strong>Author:</strong> Samuel R. Neaves (Cardiff University)</span>
+      <span><strong>ORCID:</strong> <a href="https://orcid.org/0000-0002-4064-3794" target="_blank" rel="noopener">0000-0002-4064-3794</a></span>
+      <span><strong>Bioinformatics Spin-Out:</strong> <a href="https://samwalrus.github.io/gocam-sd/" target="_blank" rel="noopener">gocam-sd</a></span>
+    </div>
+    <div class="hero-actions">
+      <a class="btn btn-primary" href="#simulator">Try the Live Algorithm Animation</a>
+      <a class="btn" href="#results">Explore 11 Real &amp; Parity Benchmarks</a>
+      <a class="btn" href="#tutorial">Run on Your Own CSVs</a>
+    </div>
+
+    <div class="stat-strip">
+      <div class="stat-card">
+        <div class="stat-num accent">30 / 30</div>
+        <div class="stat-label">Seeds solved by <strong>RelSQ-GNN</strong> (Mean + MaxPool + Occlusion) on 3-table parity from 45 atomic tokens (vs. 4/10 Transformer)</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-num teal">201,983</div>
+        <div class="stat-label">Compound features generated by 3-way Wordification at <em>C</em>=24 distractors vs. 310 atomic tokens</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-num amber">9 / 11</div>
+        <div class="stat-label">Real datasets where a fast <strong>univariate extractor</strong> or classical baseline (RELAGGS / DSSD / SSD++) ties or beats neural extraction</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-num">100%</div>
+        <div class="stat-label">Honest hard-rule scoring: every neural subgroup is extracted into an executable Prolog clause and scored independently of the network</div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- SECTION 1: CORE INTUITION -->
+<section id="intuition">
+  <div class="container">
+    <h2>1. The Core Idea: From Discrete <em>n</em>-Grams to Differentiable Relational Binding</h2>
+    <p class="sec-lead">
+      In <strong>Subgroup Discovery (SD)</strong>, we have a labeled target entity (e.g., patients with adverse events, mutagenic molecules, or Formula 1 drivers) joined to multiple child tables. Unlike black-box classification, SD seeks a <em>compact, human-readable rule</em> describing a cohort whose target rate deviates strongly from the population base rate.
+    </p>
+
+    <div class="grid-3">
+      <div class="card">
+        <span class="badge badge-amber">Classical Bottleneck</span>
+        <h3 style="margin-top:8px;">Discrete Propositionalization</h3>
+        <p style="font-size:0.92rem; color:var(--muted);">
+          Methods like <strong>Wordification</strong> unfold relational joins into discrete tokens ("witems"). Unigrams lose row boundaries (the <em>binding problem</em>), while compound <em>n</em>-grams explode combinatorially as table width <em>C</em> and join depth <em>k</em> grow.
+        </p>
+      </div>
+      <div class="card">
+        <span class="badge badge-indigo">The Neural Bridge</span>
+        <h3 style="margin-top:8px;">Schema-Masked Attention &amp; R-GCN</h3>
+        <p style="font-size:0.92rem; color:var(--muted);">
+          Just as Transformers act as soft, continuous <em>n</em>-grams, stacking <em>L</em> layers of schema-masked attention or R-GCN over <strong>atomic tokens</strong> (<code>table_col_val</code>) composes multi-hop interactions along valid foreign keys without pre-materializing compound tables.
+        </p>
+      </div>
+      <div class="card">
+        <span class="badge badge-teal">Auditability &amp; Honesty</span>
+        <h3 style="margin-top:8px;">Executable Prolog Extraction</h3>
+        <p style="font-size:0.92rem; color:var(--muted);">
+          A soft neural score can act like a black-box classifier and hit the WRAcc ceiling without discovering a rule. <strong>RelSQ</strong> uses <em>leave-one-out token occlusion</em> to distill trained weights into executable Prolog clauses—and scores the hard rule separately from the network.
+        </p>
+      </div>
+    </div>
+
+    <div class="callout amber" style="margin-top:22px;">
+      <strong>Key Scientific Takeaway from Our Audit:</strong> Replacing dense self-attention with a sparse R-GCN + max-pooling + occlusion-guided extractor makes exact multi-table rule recovery reliable on clean parity chains (30/30 seeds vs. 4/10 for the Transformer). However, on 11 real multi-table benchmarks and under wide-row distraction (<em>C</em> &ge; 8), classical propositional pipelines (<strong>RELAGGS</strong>, <strong>Cross-2 &rarr; DSSD</strong>, <strong>SSD++</strong>) and simple univariate controls remain faster, lighter, and at least as accurate. Both the successes <em>and</em> the failure modes are interactive below.
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 2: INTERACTIVE ALGORITHM SIMULATOR -->
+<section id="simulator">
+  <div class="container">
+    <h2>2. Interactive Algorithm Animation: Solving the Relational Binding Problem</h2>
+    <p class="sec-lead">
+      Consider two patients—<strong>Sam</strong> (Positive) and <strong>Alex</strong> (Negative)—each with two child rows in <code>lab_visits</code>. Both have a <em>Troponin</em> test and a <em>High</em> result somewhere in their history, but only Sam has <strong>Troponin = High on the same visit</strong>. Step through how each algorithm handles this binding constraint.
+    </p>
+
+    <div class="card">
+      <div class="sim-controls">
+        <div class="step-dots" id="sim-steps">
+          <button class="step-dot active" data-step="0">Step 1: Raw 2-Table Schema</button>
+          <button class="step-dot" data-step="1">Step 2: Bag-of-Witems (Fails!)</button>
+          <button class="step-dot" data-step="2">Step 3: Schema-Typed Graph</button>
+          <button class="step-dot" data-step="3">Step 4: Message Passing (L Layers)</button>
+          <button class="step-dot" data-step="4">Step 5: Leave-One-Out Occlusion &rarr; Prolog</button>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-sm" id="sim-prev">&larr; Prev</button>
+          <button class="btn btn-primary btn-sm" id="sim-play">&#9654; Play Animation</button>
+          <button class="btn btn-sm" id="sim-next">Next &rarr;</button>
+        </div>
+      </div>
+
+      <div class="sim-stage" id="sim-svg-host"></div>
+
+      <div id="sim-explain" style="margin-top:16px; font-size:0.95rem;"></div>
+      <div id="sim-prolog" class="prolog-box"></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3: INTERACTIVE WRACC & CEILING LAB -->
+<section id="wracc-lab">
+  <div class="container">
+    <h2>3. Interactive Lab: WRAcc, Prior-Balanced Loss &amp; the Soft Classifier Ceiling</h2>
+    <p class="sec-lead">
+      Weighted Relative Accuracy is defined as <code>WRAcc(S) = p(S) &middot; (p(y=1 | S) &minus; p)</code>, where <code>p = p(y=1)</code> is the population base rate. Proposition 4.3 proves that the Bayes-optimal soft set maximizing expected WRAcc is simply <code>{x : P(y=1|x) &gt; p}</code>—which any expressive neural classifier approaches up to the theoretical cap <code>p(1&minus;p)</code>, even when <em>no single short rule</em> can explain the subgroup!
+    </p>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>Adjust Subgroup Parameters</h3>
+        <div class="slider-row">
+          <div class="slider-head"><span>Population base rate <code>p = P(y=1)</code></span><span id="val-p">0.25</span></div>
+          <input type="range" id="sl-p" min="0.05" max="0.50" step="0.01" value="0.25" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Subgroup coverage <code>p(S)</code></span><span id="val-cov">0.30</span></div>
+          <input type="range" id="sl-cov" min="0.05" max="0.90" step="0.01" value="0.30" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Subgroup precision <code>P(y=1 | S)</code></span><span id="val-prec">0.75</span></div>
+          <input type="range" id="sl-prec" min="0.05" max="1.00" step="0.01" value="0.75" />
+        </div>
+
+        <div class="grid-2" style="margin-top:16px; gap:10px;">
+          <div style="background:var(--surface-2); padding:12px; border-radius:8px;">
+            <div style="font-size:0.75rem; color:var(--muted); text-transform:uppercase; font-weight:700;">Rule WRAcc</div>
+            <div id="out-wracc" style="font-size:1.45rem; font-weight:800; color:var(--accent); font-family:var(--mono);">+0.1500</div>
+          </div>
+          <div style="background:var(--surface-2); padding:12px; border-radius:8px;">
+            <div style="font-size:0.75rem; color:var(--muted); text-transform:uppercase; font-weight:700;">Classifier Ceiling p(1&minus;p)</div>
+            <div id="out-ceil" style="font-size:1.45rem; font-weight:800; color:var(--teal); font-family:var(--mono);">0.1875</div>
+          </div>
+          <div style="background:var(--surface-2); padding:12px; border-radius:8px;">
+            <div style="font-size:0.75rem; color:var(--muted); text-transform:uppercase; font-weight:700;">Lift (Precision / Base)</div>
+            <div id="out-lift" style="font-size:1.25rem; font-weight:800; color:var(--ink); font-family:var(--mono);">3.00&times;</div>
+          </div>
+          <div style="background:var(--surface-2); padding:12px; border-radius:8px;">
+            <div style="font-size:0.75rem; color:var(--muted); text-transform:uppercase; font-weight:700;">% of Ceiling Captured</div>
+            <div id="out-pct" style="font-size:1.25rem; font-weight:800; color:var(--amber); font-family:var(--mono);">80.0%</div>
+          </div>
+        </div>
+        <p id="wracc-note" style="font-size:0.86rem; color:var(--muted); margin-top:12px;"></p>
+      </div>
+
+      <div class="card">
+        <h3>ROC-Space WRAcc Iso-Lines</h3>
+        <p style="font-size:0.85rem; color:var(--muted); margin-top:0;">
+          Every subgroup maps to a point <code>(FPR, TPR)</code>. Since <code>WRAcc = p(1&minus;p)&middot;(TPR &minus; FPR)</code>, WRAcc is proportional to vertical distance above the random diagonal. Notice how high precision with tiny coverage yields lower WRAcc than a balanced cohort.
+        </p>
+        <div class="chart-wrap" id="wracc-svg"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 4: INTERACTIVE RESULTS EXPLORER -->
+<section id="results">
+  <div class="container">
+    <h2>4. Interactive Empirical Results Explorer</h2>
+    <p class="sec-lead">
+      Every chart below renders exact numbers from the repository's verified benchmark artifacts (<code>results/rigorous/</code>). Hover bars or points for details, switch tabs to inspect parity chains, the 30-seed ablation, all 11 real benchmarks with their extracted Prolog clauses, and true RSS memory/runtime scaling.
+    </p>
+
+    <div class="tabs" id="res-tabs">
+      <button class="tab active" data-tab="parity">A. Multi-Hop Parity &amp; Wide-Row Dilution</button>
+      <button class="tab" data-tab="ablation">B. 30-Seed Architecture &amp; Occlusion Ablation</button>
+      <button class="tab" data-tab="real">C. 11 Real &amp; RelBench Datasets + Prolog Rules</button>
+      <button class="tab" data-tab="scaling">D. Runtime, Peak RSS &amp; Feature Scaling</button>
+    </div>
+
+    <!-- TAB A: PARITY -->
+    <div class="card tab-pane" id="pane-parity">
+      <div class="pill-bar">
+        <span style="font-size:0.82rem; color:var(--muted); font-weight:600;">Benchmark:</span>
+        <button class="pill active" data-parity="3way">3-Table Parity Chain (k=3)</button>
+        <button class="pill" data-parity="4way">4-Table Parity Chain (k=4, C=0)</button>
+        <button class="pill" data-parity="dilution">Wide-Row Dilution (C=2..24)</button>
+      </div>
+      <div id="parity-caption" style="font-size:0.9rem; color:var(--muted); margin-bottom:14px;"></div>
+      <div class="chart-wrap" id="chart-parity"></div>
+    </div>
+
+    <!-- TAB B: 30-SEED ABLATION -->
+    <div class="card tab-pane" id="pane-ablation" style="display:none;">
+      <p style="font-size:0.92rem; color:var(--muted); margin-top:0;">
+        Across <strong>30 independent seeds</strong> on the 3-table parity benchmark, all five RelSQ-GNN variants reach nearly identical <em>soft</em> WRAcc (0.181&ndash;0.187), proving the encoder solves the relational task. What decides whether the <em>extracted Prolog rule</em> recovers the ground truth is the attribution step: <strong>leave-one-out occlusion</strong> solves 29&ndash;30/30 seeds vs. 21&ndash;22/30 for gradient norms.
+      </p>
+      <div class="chart-wrap" id="chart-ablation"></div>
+    </div>
+
+    <!-- TAB C: 11 REAL DATASETS -->
+    <div class="card tab-pane" id="pane-real" style="display:none;">
+      <div class="pill-bar">
+        <span style="font-size:0.82rem; color:var(--muted); font-weight:600;">Filter Domain:</span>
+        <button class="pill active" data-cat="All">All (11)</button>
+        <button class="pill" data-cat="Multi-table ILP">Multi-table ILP</button>
+        <button class="pill" data-cat="Chemistry">Chemistry</button>
+        <button class="pill" data-cat="RelBench-F1">RelBench-F1</button>
+        <button class="pill" data-cat="Single-table">Single-table UCI</button>
+      </div>
+      <p style="font-size:0.88rem; color:var(--muted); margin:0 0 12px;">
+        Click any dataset row to inspect the actual fold-0 <strong>Prolog rule</strong> extracted by RelSQ-GNN and compare hard-rule WRAcc against soft black-box WRAcc, the <strong>Univariate Extractor control</strong>, <strong>RELAGGS</strong>, <strong>Cross-2 &rarr; DSSD</strong>, and <strong>SSD++</strong>.
+      </p>
+      <div class="chart-wrap" id="chart-real" style="margin-bottom:18px;"></div>
+      <div style="overflow-x:auto;">
+        <table id="real-table">
+          <thead>
+            <tr>
+              <th>Dataset</th>
+              <th>Domain</th>
+              <th class="num">RelSQ-GNN Hard</th>
+              <th class="num">RelSQ-GNN Soft</th>
+              <th class="num">Fidelity</th>
+              <th class="num">Univariate Ctrl</th>
+              <th class="num">DSSD Top-1</th>
+              <th class="num">RELAGGS</th>
+              <th class="num">SSD++</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div id="real-inspector" style="margin-top:16px;"></div>
+    </div>
+
+    <!-- TAB D: SCALING -->
+    <div class="card tab-pane" id="pane-scaling" style="display:none;">
+      <div class="pill-bar">
+        <span style="font-size:0.82rem; color:var(--muted); font-weight:600;">Scaling Axis:</span>
+        <button class="pill active" data-saxis="distractors">Distractor Columns (C = 2..24)</button>
+        <button class="pill" data-saxis="dataset_size">Dataset Size (N = 500..10,000)</button>
+        <button class="pill" data-saxis="rows_per_entity">Child Rows / Entity (M = 2..32)</button>
+        <span style="margin-left:10px; font-size:0.82rem; color:var(--muted); font-weight:600;">Metric:</span>
+        <button class="pill active" data-smetric="time">Runtime (s)</button>
+        <button class="pill" data-smetric="rss">Peak RSS (MB)</button>
+        <button class="pill" data-smetric="feats">Wordification Features</button>
+      </div>
+      <p id="scaling-note" style="font-size:0.88rem; color:var(--muted); margin:0 0 12px;"></p>
+      <div class="chart-wrap" id="chart-scaling"></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 5: STEP-BY-STEP TUTORIAL -->
+<section id="tutorial">
+  <div class="container">
+    <h2>5. Tutorial: Try RelSQ on Your Own Multi-Table CSV Data</h2>
+    <p class="sec-lead">
+      You do not need to write any PyTorch boilerplate to test the Transformer, R-GCN, or Row-Entity GNN methods on your own relational database. Place your CSV tables in a folder alongside a tiny <code>schema.json</code> and run one command.
+    </p>
+
+    <div class="card">
+      <div class="tabs" id="tut-tabs">
+        <button class="tab active" data-tut="install">1. Install</button>
+        <button class="tab" data-tut="schema">2. Prepare schema.json + CSVs</button>
+        <button class="tab" data-tut="cli">3. Run Custom-Data CLI</button>
+        <button class="tab" data-tut="api">4. Python API</button>
+      </div>
+
+      <div class="tut-pane" id="tut-install">
+        <p style="margin-top:0; font-size:0.92rem; color:var(--muted);">Clone the repository and install with PyTorch + PyTorch Geometric support (works on macOS Apple Silicon MPS, CUDA GPUs, or CPU):</p>
+        <div class="code-wrap">
+          <button class="copy-btn" data-copy="code-install">Copy</button>
+          <pre id="code-install">git clone https://github.com/samwalrus/transformer_propositionalization.git
+cd transformer_propositionalization
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[train,dev]"
+pytest -q</pre>
+        </div>
+      </div>
+
+      <div class="tut-pane" id="tut-schema" style="display:none;">
+        <p style="margin-top:0; font-size:0.92rem; color:var(--muted);">Organize your dataset as <code>my_data/schema.json</code> plus <code>my_data/tables/*.csv</code> (a working 2-table hospital lab example is already included in <code>examples/toy_relational/</code>):</p>
+        <div class="code-wrap">
+          <button class="copy-btn" data-copy="code-schema">Copy</button>
+          <pre id="code-schema">{
+  "name": "toy_hospital_labs",
+  "target_table": "patients",
+  "target_col": "adverse_event",
+  "positive_label": 1,
+  "tables": [
+    {
+      "name": "patients",
+      "primary_key": "patient_id",
+      "categorical_cols": ["ward", "age_band"],
+      "numeric_cols": []
+    },
+    {
+      "name": "lab_visits",
+      "primary_key": "visit_id",
+      "categorical_cols": ["test_type", "result_level"],
+      "numeric_cols": []
+    }
+  ],
+  "foreign_keys": [
+    {
+      "from_table": "lab_visits", "from_col": "patient_id",
+      "to_table": "patients",    "to_col": "patient_id"
+    }
+  ]
+}</pre>
+        </div>
+      </div>
+
+      <div class="tut-pane" id="tut-cli" style="display:none;">
+        <p style="margin-top:0; font-size:0.92rem; color:var(--muted);">Switch freely between the schema-masked <strong>Transformer</strong>, <strong>RelSQ-GNN (R-GCN)</strong>, and <strong>Row-Entity GNN</strong> encoders on the exact same schema:</p>
+        <div class="code-wrap">
+          <button class="copy-btn" data-copy="code-cli">Copy</button>
+          <pre id="code-cli"># 1. Schema-masked Transformer over atomic witems
+python scripts/run_custom_dataset.py \
+  --dataset-dir examples/toy_relational \
+  --encoder transformer --layers 2 --epochs 60 --output-rules rules_tf.pl
+
+# 2. Sparse RelSQ-GNN (R-GCN + MaxPool + Leave-One-Out Occlusion)
+python scripts/run_custom_dataset.py \
+  --dataset-dir examples/toy_relational \
+  --encoder rgcn --layers 2 --epochs 80 --output-rules rules_gnn.pl
+
+# 3. Row-Entity GNN (explicit row nodes for wide tables)
+python scripts/run_custom_dataset.py \
+  --dataset-dir examples/toy_relational \
+  --encoder row_gnn --layers 2 --epochs 60 --output-rules rules_row.pl</pre>
+        </div>
+        <div class="prolog-box" style="margin-top:12px;">
+          <span class="pl-com">% Verified output on examples/toy_relational (Soft WRAcc = +0.2148, Hard Rule WRAcc = +0.2148, Fidelity = 100.0%):</span><br>
+          <span class="pl-head">subgroup_1</span>(<span class="pl-var">X</span>) :- <span class="pl-pred">has_lab_visits</span>(<span class="pl-var">X</span>, <span class="pl-var">L1</span>), <span class="pl-pred">lab_visits_test_type</span>(<span class="pl-var">L1</span>, <span class="pl-atom">troponin</span>), <span class="pl-pred">lab_visits_result_level</span>(<span class="pl-var">L1</span>, <span class="pl-atom">high</span>).
+        </div>
+      </div>
+
+      <div class="tut-pane" id="tut-api" style="display:none;">
+        <p style="margin-top:0; font-size:0.92rem; color:var(--muted);">Or invoke the serializer and trainer directly inside a Python script or notebook:</p>
+        <div class="code-wrap">
+          <button class="copy-btn" data-copy="code-api">Copy</button>
+          <pre id="code-api">from pathlib import Path
+from sqrt_sd.data.schema import RelationalDataset
+from sqrt_sd.data.serializer import serialize_dataset
+from sqrt_sd.models.relsq_gnn import train_relsq_gnn_single_slot
+
+ds = RelationalDataset.load(Path("examples/toy_relational"))
+ser = serialize_dataset(ds, max_tokens=256)
+res = train_relsq_gnn_single_slot(
+    ser, ds, epochs=60, num_layers=2, d_model=64,
+    pooling="max_only", attribution="occlusion",
+)
+print("Hard Test WRAcc:", res["hard_test_wracc"])
+print("Extracted Prolog:", res["prolog"])</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6: INTERACTIVE DECISION GUIDE -->
+<section id="decision">
+  <div class="container">
+    <h2>6. Interactive Practitioner Decision Guide</h2>
+    <p class="sec-lead">
+      Based on our honest multi-method audit across 11 real benchmarks, 4-table parity chains, and scaling sweeps—answer three quick questions to see which relational subgroup discovery tool fits your problem best.
+    </p>
+    <div class="card">
+      <div class="wizard-q">
+        <strong>1. How many tables / join hops are involved?</strong>
+        <div class="wizard-ans" data-q="hops">
+          <button class="pill active" data-val="1">Single flat table</button>
+          <button class="pill" data-val="2">2&ndash;3 tables (standard joins / aggregates)</button>
+          <button class="pill" data-val="3">Deep 3&ndash;4 hop co-reference / parity chain</button>
+        </div>
+      </div>
+      <div class="wizard-q">
+        <strong>2. How wide are your tables (columns per table)?</strong>
+        <div class="wizard-ans" data-q="width">
+          <button class="pill active" data-val="narrow">Compact (&le; 6 columns / table)</button>
+          <button class="pill" data-val="wide">Wide (&ge; 10 columns or high-dimensional)</button>
+        </div>
+      </div>
+      <div class="wizard-q">
+        <strong>3. What is your primary goal?</strong>
+        <div class="wizard-ans" data-q="goal">
+          <button class="pill active" data-val="rules">Fast, auditable symbolic rules</button>
+          <button class="pill" data-val="neuro">Researching differentiable predicate invention</button>
+          <button class="pill" data-val="bio">Gene-expression &amp; GO-CAM biological pathways</button>
+        </div>
+      </div>
+      <div class="wizard-out" id="wizard-result"></div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="container">
+    <strong>RelSQ &middot; Differentiable Relational Subgroup Discovery</strong> &mdash; Samuel R. Neaves, Cardiff University (<a href="https://orcid.org/0000-0002-4064-3794" target="_blank" rel="noopener">ORCID</a>).<br>
+    Source &amp; full LaTeX monograph at <a href="https://github.com/samwalrus/transformer_propositionalization" target="_blank" rel="noopener">github.com/samwalrus/transformer_propositionalization</a> &middot; Bioinformatics spin-out at <a href="https://samwalrus.github.io/gocam-sd/" target="_blank" rel="noopener">gocam-sd</a>.
+  </div>
+</footer>
+
+<script>
+const DATA = {"ablation_30": [{"key": "mean_maxonly_occ", "label": "RelSQ-GNN (Mean + MaxPool + Occlusion)", "hard_mean": 0.1875, "hard_sd": 0.0, "soft_mean": 0.187, "fidelity": 0.999, "solved": 30}, {"key": "add_maxonly_occ", "label": "RelSQ-GNN (Sum + MaxPool + Occlusion)", "hard_mean": 0.1811, "hard_sd": 0.0348, "soft_mean": 0.1874, "fidelity": 0.977, "solved": 29}, {"key": "add_maxattn_occ", "label": "RelSQ-GNN (Sum + Max+Attn + Occlusion)", "hard_mean": 0.181, "hard_sd": 0.0354, "soft_mean": 0.1811, "fidelity": 0.972, "solved": 29}, {"key": "add_maxattn_gradnorm", "label": "RelSQ-GNN (Sum + Max+Attn + Grad-Norm)", "hard_mean": 0.1378, "hard_sd": 0.0839, "soft_mean": 0.1811, "fidelity": 0.908, "solved": 22}, {"key": "add_maxonly_gradnorm", "label": "RelSQ-GNN (Sum + MaxPool + Grad-Norm)", "hard_mean": 0.1314, "hard_sd": 0.0873, "soft_mean": 0.1874, "fidelity": 0.869, "solved": 21}], "parity_3way": [{"method": "Cross3 -> DSSD (exact order)", "hard": 0.1875, "soft": 0.1875, "solved": "10/10", "type": "Propositional"}, {"method": "RelSQ-GNN (Mean+Max+Occ)", "hard": 0.1875, "soft": 0.187, "solved": "30/30", "type": "Neurosymbolic"}, {"method": "RelSQ-GNN (Sum+Max+Occ)", "hard": 0.1811, "soft": 0.1874, "solved": "29/30", "type": "Neurosymbolic"}, {"method": "RelSQ-Transformer (L=3)", "hard": 0.0888, "soft": 0.095, "solved": "4/10", "type": "Neurosymbolic"}, {"method": "Cross2 -> DSSD (order < 3)", "hard": 0.0, "soft": 0.0, "solved": "0/10", "type": "Propositional"}, {"method": "Univariate / Untrained GNN", "hard": 0.0, "soft": 0.0, "solved": "0/10", "type": "Control"}, {"method": "PyG R-GCN (black-box)", "hard": 0.0, "soft": 0.1875, "solved": "10/10 (soft)", "type": "Black-box"}], "parity_4way": [{"method": "Cross4 -> DSSD (1,997 feats, 0.32s)", "hard": 0.1875, "soft": 0.1875, "solved": "10/10", "type": "Propositional"}, {"method": "RelSQ-GNN (26 atomic tokens)", "hard": 0.15, "soft": 0.1875, "solved": "8/10", "type": "Neurosymbolic"}, {"method": "Popper (max_body=8, max_vars=5, 60s)", "hard": 0.0435, "soft": 0.0435, "solved": "1/5", "type": "Symbolic ILP"}, {"method": "Cross3 -> DSSD (order < 4)", "hard": 0.0, "soft": 0.0, "solved": "0/10", "type": "Propositional"}, {"method": "TreeLiker HiFi / RelF", "hard": 0.0, "soft": 0.0, "solved": "0/5", "type": "Propositional"}, {"method": "Univariate / Untrained GNN", "hard": 0.0, "soft": 0.0, "solved": "0/10", "type": "Control"}], "wide_row": [{"C": 2, "cross3_dssd": {"wracc": 0.1637, "n_features": 5728, "time_sec": 1.94, "peak_rss_mb": 468.9}, "relsq_gnn": {"wracc": 0.1637, "soft_wracc": 0.1637, "vocab": 46, "time_sec": 12.44, "peak_rss_mb": 694.7}}, {"C": 8, "cross3_dssd": {"wracc": 0.0152, "n_features": 12763, "time_sec": 3.59, "peak_rss_mb": 587.2}, "relsq_gnn": {"wracc": 0.0017, "soft_wracc": 0.0045, "vocab": 118, "time_sec": 37.17, "peak_rss_mb": 1199.5}}, {"C": 16, "cross3_dssd": {"wracc": -0.0003, "n_features": 13138, "time_sec": 10.27, "peak_rss_mb": 590.6}, "relsq_gnn": {"wracc": 0.003, "soft_wracc": 0.0066, "vocab": 214, "time_sec": 95.12, "peak_rss_mb": 2274.8}}, {"C": 24, "cross3_dssd": {"wracc": -0.0059, "n_features": 12800, "time_sec": 26.71, "peak_rss_mb": 596.8}, "relsq_gnn": {"wracc": -0.027, "soft_wracc": -0.0105, "vocab": 310, "time_sec": 163.41, "peak_rss_mb": 3481.3}}], "real_11": [{"id": "trains", "title": "Trains", "category": "Multi-table ILP", "n": 20, "ceiling": 0.25, "relsq_gnn_hard": 0.0, "relsq_gnn_soft": 0.05, "fidelity": 0.5, "untrained": -0.05, "univariate": 0.075, "ssdpp_abs": 0.0, "relsq_tf_hard": 0.125, "dssd_top1": 0.025, "relaggs": 0.125, "popper": 0.075, "rgcn_bb": 0.05, "prolog": "subgroup_1(X) :- has_cars(X, C1), cars_roof(C1, flat)."}, {"id": "zendo2_10", "title": "Zendo2-10%", "category": "Multi-table ILP", "n": 200, "ceiling": 0.25, "relsq_gnn_hard": 0.0738, "relsq_gnn_soft": 0.0771, "fidelity": 0.685, "untrained": 0.0788, "univariate": 0.0738, "ssdpp_abs": 0.0909, "relsq_tf_hard": 0.0775, "dssd_top1": 0.1038, "relaggs": 0.1495, "popper": 0.1164, "rgcn_bb": 0.0756, "prolog": "subgroup_1(X) :- aggregate_all(count, (has_pieces(X, P1), pieces_orientation(P1, lhs)), C), C >= 2."}, {"id": "mutag_42", "title": "Mutagenesis-42", "category": "Chemistry", "n": 42, "ceiling": 0.2137, "relsq_gnn_hard": 0.0535, "relsq_gnn_soft": 0.0953, "fidelity": 0.625, "untrained": 0.0227, "univariate": 0.0488, "ssdpp_abs": 0.0, "relsq_tf_hard": 0.078, "dssd_top1": 0.0558, "relaggs": 0.0706, "popper": 0.0854, "rgcn_bb": 0.041, "prolog": "subgroup_1(X) :- aggregate_all(count, (has_bonds(X, B1), bonds_bond_type(B1, 7)), C), C >= 21."}, {"id": "mutag_188", "title": "Mutagenesis-188", "category": "Chemistry", "n": 188, "ceiling": 0.2228, "relsq_gnn_hard": 0.1463, "relsq_gnn_soft": 0.173, "fidelity": 0.904, "untrained": 0.1463, "univariate": 0.1348, "ssdpp_abs": 0.1493, "relsq_tf_hard": 0.1625, "dssd_top1": 0.1659, "relaggs": 0.1677, "popper": 0.1469, "rgcn_bb": 0.1488, "prolog": "subgroup_1(X) :- has_molecule(X, M1), molecule_ind1(M1, 1)."}, {"id": "carcinogenesis", "title": "Carcinogenesis", "category": "Chemistry", "n": 329, "ceiling": 0.2472, "relsq_gnn_hard": 0.0009, "relsq_gnn_soft": 0.0466, "fidelity": 0.489, "untrained": -0.0091, "univariate": -0.0266, "ssdpp_abs": 0.0, "relsq_tf_hard": 0.0146, "dssd_top1": 0.0056, "relaggs": 0.0329, "popper": 0.0071, "rgcn_bb": 0.0457, "prolog": "subgroup_1(X) :- aggregate_all(count, (has_bond(X, B1), bond_bond_type(B1, type_7)), C), C >= 12."}, {"id": "imdb_top", "title": "IMDb Top", "category": "Movies", "n": 300, "ceiling": 0.1948, "relsq_gnn_hard": -0.0, "relsq_gnn_soft": 0.1337, "fidelity": 0.663, "untrained": 0.0678, "univariate": 0.0761, "ssdpp_abs": 0.0842, "relsq_tf_hard": 0.0433, "dssd_top1": 0.0996, "relaggs": 0.0996, "popper": 0.1132, "rgcn_bb": 0.1081, "prolog": "subgroup_1(X) :- has_movies_directors(X, M1), movies_directors_role(M1, directed_by)."}, {"id": "rel_f1_drivers", "title": "F1 Drivers", "category": "RelBench-F1", "n": 500, "ceiling": 0.177, "relsq_gnn_hard": 0.1255, "relsq_gnn_soft": 0.1314, "fidelity": 0.889, "untrained": 0.1066, "univariate": 0.1255, "ssdpp_abs": 0.1085, "relsq_tf_hard": 0.1178, "dssd_top1": 0.1236, "relaggs": 0.1301, "popper": 0.1245, "rgcn_bb": 0.1267, "prolog": "subgroup_1(X) :- has_entries(X, E1), entries_grid_zone(E1, p4_10)."}, {"id": "rel_f1_dnf", "title": "F1 DNF", "category": "RelBench-F1", "n": 800, "ceiling": 0.2271, "relsq_gnn_hard": 0.0168, "relsq_gnn_soft": 0.0559, "fidelity": 0.576, "untrained": 0.0111, "univariate": 0.0235, "ssdpp_abs": 0.0357, "relsq_tf_hard": 0.0374, "dssd_top1": 0.0241, "relaggs": 0.0241, "popper": null, "rgcn_bb": 0.0543, "prolog": "subgroup_1(X) :- has_results(X, RES1), races_era(R1, e1990s), has_races(RES1, R1), results_grid_zone(RES1, back)."}, {"id": "breast_cancer", "title": "Breast Cancer", "category": "Single-table", "n": 569, "ceiling": 0.2338, "relsq_gnn_hard": 0.1549, "relsq_gnn_soft": 0.198, "fidelity": 0.859, "untrained": 0.1506, "univariate": 0.156, "ssdpp_abs": 0.1888, "relsq_tf_hard": 0.1544, "dssd_top1": 0.1498, "relaggs": null, "popper": null, "rgcn_bb": 0.1948, "prolog": "subgroup_1(X) :- has_patients(X, P1), patients_worst_area_bin(P1, q3)."}, {"id": "tic_tac_toe", "title": "Tic-Tac-Toe", "category": "Single-table", "n": 958, "ceiling": 0.2265, "relsq_gnn_hard": 0.0273, "relsq_gnn_soft": 0.2133, "fidelity": 0.552, "untrained": 0.0572, "univariate": 0.0696, "ssdpp_abs": 0.1814, "relsq_tf_hard": 0.0697, "dssd_top1": 0.0697, "relaggs": null, "popper": null, "rgcn_bb": 0.2124, "prolog": "subgroup_1(X) :- has_boards(X, B1), boards_pos_2(B1, x)."}, {"id": "mushroom", "title": "Mushroom", "category": "Single-table", "n": 8124, "ceiling": 0.2497, "relsq_gnn_hard": 0.1821, "relsq_gnn_soft": 0.2496, "fidelity": 0.868, "untrained": 0.1599, "univariate": 0.1839, "ssdpp_abs": 0.2497, "relsq_tf_hard": 0.1925, "dssd_top1": 0.1824, "relaggs": null, "popper": null, "rgcn_bb": 0.2495, "prolog": "subgroup_1(X) :- has_mushrooms(X, M1), mushrooms_odor(M1, f)."}], "scaling": {"distractors": [{"param": 2, "dssd_n2_t": 0.18, "dssd_n2_mb": 368.3, "dssd_n2_feat": 271, "word_n3_feat": 815, "word_n3_t": 0.03, "relaggs_t": 0.03, "relsq_tf_t": 2.5, "relsq_tf_mb": 462.0, "relsq_gnn_t": 8.52, "relsq_gnn_mb": 519.1, "rgcn_t": 2.58, "rgcn_mb": 484.9}, {"param": 4, "dssd_n2_t": 0.17, "dssd_n2_mb": 375.6, "dssd_n2_feat": 581, "word_n3_feat": 2783, "word_n3_t": 0.07, "relaggs_t": 0.03, "relsq_tf_t": 3.78, "relsq_tf_mb": 514.0, "relsq_gnn_t": 10.05, "relsq_gnn_mb": 587.3, "rgcn_t": 2.69, "rgcn_mb": 529.0}, {"param": 8, "dssd_n2_t": 0.23, "dssd_n2_mb": 392.0, "dssd_n2_feat": 1591, "word_n3_feat": 12415, "word_n3_t": 0.21, "relaggs_t": 0.04, "relsq_tf_t": 8.61, "relsq_tf_mb": 710.6, "relsq_gnn_t": 15.44, "relsq_gnn_mb": 810.1, "rgcn_t": 4.1, "rgcn_mb": 597.0}, {"param": 16, "dssd_n2_t": 0.53, "dssd_n2_mb": 465.8, "dssd_n2_feat": 5165, "word_n3_feat": 68799, "word_n3_t": 1.44, "relaggs_t": 0.08, "relsq_tf_t": 15.98, "relsq_tf_mb": 1068.5, "relsq_gnn_t": 26.84, "relsq_gnn_mb": 1221.2, "rgcn_t": 5.78, "rgcn_mb": 691.0}, {"param": 24, "dssd_n2_t": 0.82, "dssd_n2_mb": 551.2, "dssd_n2_feat": 10793, "word_n3_feat": 201983, "word_n3_t": 4.55, "relaggs_t": 0.09, "relsq_tf_t": 29.59, "relsq_tf_mb": 1273.9, "relsq_gnn_t": 44.73, "relsq_gnn_mb": 1890.5, "rgcn_t": 8.29, "rgcn_mb": 887.5}], "dataset_size": [{"param": 500, "dssd_n2_t": 0.24, "dssd_n2_mb": 377.5, "dssd_n2_feat": 1412, "word_n3_feat": 0, "word_n3_t": 0, "relaggs_t": 0.03, "relsq_tf_t": 4.6, "relsq_tf_mb": 705.9, "relsq_gnn_t": 7.23, "relsq_gnn_mb": 713.1, "rgcn_t": 3.44, "rgcn_mb": 659.9}, {"param": 1000, "dssd_n2_t": 0.28, "dssd_n2_mb": 400.6, "dssd_n2_feat": 1597, "word_n3_feat": 0, "word_n3_t": 0, "relaggs_t": 0.06, "relsq_tf_t": 8.45, "relsq_tf_mb": 724.1, "relsq_gnn_t": 12.86, "relsq_gnn_mb": 776.8, "rgcn_t": 5.58, "rgcn_mb": 676.4}, {"param": 2500, "dssd_n2_t": 0.51, "dssd_n2_mb": 457.7, "dssd_n2_feat": 1861, "word_n3_feat": 0, "word_n3_t": 0, "relaggs_t": 0.13, "relsq_tf_t": 21.42, "relsq_tf_mb": 761.1, "relsq_gnn_t": 30.72, "relsq_gnn_mb": 860.2, "rgcn_t": 14.47, "rgcn_mb": 719.4}, {"param": 5000, "dssd_n2_t": 0.77, "dssd_n2_mb": 553.6, "dssd_n2_feat": 1976, "word_n3_feat": 0, "word_n3_t": 0, "relaggs_t": 0.23, "relsq_tf_t": 39.97, "relsq_tf_mb": 826.6, "relsq_gnn_t": 59.68, "relsq_gnn_mb": 1030.1, "rgcn_t": 22.82, "rgcn_mb": 790.9}, {"param": 10000, "dssd_n2_t": 1.31, "dssd_n2_mb": 744.0, "dssd_n2_feat": 2249, "word_n3_feat": 0, "word_n3_t": 0, "relaggs_t": 0.5, "relsq_tf_t": 80.46, "relsq_tf_mb": 948.2, "relsq_gnn_t": 122.17, "relsq_gnn_mb": 1304.6, "rgcn_t": 39.73, "rgcn_mb": 942.0}], "rows_per_entity": [{"param": 2, "dssd_n2_t": 0.21, "dssd_n2_mb": 371.6, "dssd_n2_feat": 425, "word_n3_feat": 0, "word_n3_t": 0, "relaggs_t": 0.02, "relsq_tf_t": 2.36, "relsq_tf_mb": 457.9, "relsq_gnn_t": 7.08, "relsq_gnn_mb": 524.0, "rgcn_t": 2.91, "rgcn_mb": 494.5}, {"param": 4, "dssd_n2_t": 0.18, "dssd_n2_mb": 377.2, "dssd_n2_feat": 581, "word_n3_feat": 0, "word_n3_t": 0, "relaggs_t": 0.03, "relsq_tf_t": 3.92, "relsq_tf_mb": 567.3, "relsq_gnn_t": 8.32, "relsq_gnn_mb": 585.9, "rgcn_t": 2.65, "rgcn_mb": 524.4}, {"param": 8, "dssd_n2_t": 0.23, "dssd_n2_mb": 383.5, "dssd_n2_feat": 868, "word_n3_feat": 0, "word_n3_t": 0, "relaggs_t": 0.06, "relsq_tf_t": 9.68, "relsq_tf_mb": 834.6, "relsq_gnn_t": 11.73, "relsq_gnn_mb": 696.1, "rgcn_t": 3.85, "rgcn_mb": 591.0}, {"param": 16, "dssd_n2_t": 0.5, "dssd_n2_mb": 401.9, "dssd_n2_feat": 1111, "word_n3_feat": 0, "word_n3_t": 0, "relaggs_t": 0.1, "relsq_tf_t": 25.87, "relsq_tf_mb": 1150.1, "relsq_gnn_t": 20.49, "relsq_gnn_mb": 915.0, "rgcn_t": 5.5, "rgcn_mb": 674.3}, {"param": 32, "dssd_n2_t": 0.67, "dssd_n2_mb": 429.8, "dssd_n2_feat": 1312, "word_n3_feat": 0, "word_n3_t": 0, "relaggs_t": 0.2, "relsq_tf_t": 81.8, "relsq_tf_mb": 2209.2, "relsq_gnn_t": 35.34, "relsq_gnn_mb": 1484.2, "rgcn_t": 9.5, "rgcn_mb": 815.8}]}};
+
+// Tooltip helper
+const tip = document.getElementById("tooltip");
+function showTip(evt, html) {
+  tip.innerHTML = html;
+  tip.style.display = "block";
+  const x = Math.min(window.innerWidth - 295, evt.clientX + 14);
+  const y = Math.max(10, evt.clientY - 12);
+  tip.style.left = x + "px";
+  tip.style.top = y + "px";
+}
+function hideTip() { tip.style.display = "none"; }
+
+// ========================
+// 1. ALGORITHM SIMULATOR
+// ========================
+let simStep = 0;
+let simTimer = null;
+
+const SIM_EXPLAINS = [
+  "<strong>Step 1 — Relational Database Tables:</strong> Patient <strong>Sam</strong> (Adverse Event = 1) has Troponin = High on <em>Visit V1</em> and Glucose = Normal on <em>Visit V2</em>. Patient <strong>Alex</strong> (Adverse Event = 0) has Troponin = Normal on <em>Visit V3</em> and Glucose = High on <em>Visit V4</em>. Both patients possess the exact same four atomic attribute-values!",
+  "<strong>Step 2 — Why Bag-of-Witems (Unigrams) Fails:</strong> Flattening tables into unordered single-column tokens produces identical feature bags <code>{troponin, high, glucose, normal}</code> for Sam and Alex. Row co-reference is destroyed! Fixing this via exhaustive compound n-grams explodes to <code>O(C^k)</code> features (201,983 features at C=24).",
+  "<strong>Step 3 — Schema-Typed Atomic Graph:</strong> RelSQ keeps only atomic tokens (linear in vocabulary size) and connects them with typed schema edges: <span style='color:#3b49df;font-weight:700;'>same-row edges</span> bind attributes inside the same visit, while <span style='color:#0d9488;font-weight:700;'>foreign-key edges</span> link visits to the target patient.",
+  "<strong>Step 4 — Message Passing / Schema-Masked Attention (L Layers):</strong> Across layers 1..L, messages propagate strictly along valid schema edges. In Sam's graph, <code>troponin</code> and <code>high</code> exchange messages across their shared <code>same-row</code> edge on V1, lighting up a high-activation latent witness before max-pooling to the patient node (logit <strong>+2.41</strong> vs. Alex <strong>&minus;2.08</strong>).",
+  "<strong>Step 5 — Leave-One-Out Occlusion &rarr; Executable Prolog:</strong> Masking each token type in turn measures the exact logit drop on positive witnesses. Masking <code>troponin</code> or <code>high</code> collapses Sam's logit (&Delta; = &minus;4.3), whereas masking <code>glucose</code> or <code>ward</code> does nothing (&Delta; &approx; 0). The extractor compiles the top-occluded co-referenced atoms into an executable Prolog clause—scored independently of the neural network."
+];
+
+const SIM_PROLOGS = [
+  `<span class="pl-com">% Target relation: patients(PatientID, AdverseEvent)</span><br>patients(sam, 1). &nbsp; lab_visits(v1, sam, troponin, high). &nbsp; lab_visits(v2, sam, glucose, normal).<br>patients(alex, 0).  lab_visits(v3, alex, troponin, normal). lab_visits(v4, alex, glucose, high).`,
+  `<span class="pl-com">% Bag-of-Witems (word_att_length = 1):</span><br>Bag(sam)  = { ward_icu, test_troponin, res_high, test_glucose, res_normal }<br>Bag(alex) = { ward_icu, test_troponin, res_high, test_glucose, res_normal }  <span class="pl-atom">% INDISTINGUISHABLE!</span>`,
+  `<span class="pl-com">% Schema edge types (soft metarules):</span><br>edge(tok_i, tok_j, <span class="pl-pred">same_row</span>)  &nbsp;% binds test_type &amp; result_level on the SAME visit<br>edge(tok_i, tok_j, <span class="pl-pred">fk_join</span>)   &nbsp;% links child lab_visits rows to parent patients row`,
+  `<span class="pl-com">% R-GCN / Schema-Masked Attention readout (Max-Pooling over witness rows):</span><br>h_V1(sam)  = ReLU(W_same &middot; [troponin, high])   &rarr; <span class="pl-pred">logit(sam)  = +2.41</span> (witness found!)<br>h_V3(alex) = ReLU(W_same &middot; [troponin, normal]) &rarr; <span class="pl-atom">logit(alex) = -2.08</span> (no witness)`,
+  `<span class="pl-com">% Distilled executable Prolog clause (Leave-One-Out Occlusion + Validation Pruning):</span><br><span class="pl-head">subgroup_1</span>(<span class="pl-var">X</span>) :- <span class="pl-pred">has_lab_visits</span>(<span class="pl-var">X</span>, <span class="pl-var">V1</span>), <span class="pl-pred">lab_visits_test_type</span>(<span class="pl-var">V1</span>, <span class="pl-atom">troponin</span>), <span class="pl-pred">lab_visits_result_level</span>(<span class="pl-var">V1</span>, <span class="pl-atom">high</span>).`
+];
+
+function renderSim(step) {
+  simStep = step;
+  document.querySelectorAll("#sim-steps .step-dot").forEach((b, i) => b.classList.toggle("active", i === step));
+  document.getElementById("sim-explain").innerHTML = SIM_EXPLAINS[step];
+  document.getElementById("sim-prolog").innerHTML = SIM_PROLOGS[step];
+
+  const host = document.getElementById("sim-svg-host");
+  if (step === 0 || step === 1) {
+    const isBag = step === 1;
+    host.innerHTML = `
+      <svg viewBox="0 0 880 230" width="880" height="230">
+        <!-- Sam -->
+        <rect x="16" y="14" width="405" height="202" rx="12" fill="${isBag ? '#fef5e7' : '#eef0ff'}" stroke="${isBag ? '#d97706' : '#3b49df'}" stroke-width="1.5"/>
+        <text x="34" y="42" font-size="15" font-weight="800" fill="#171c26">Patient: SAM (Target y = 1 &#10003;)</text>
+        ${isBag ? `
+          <text x="34" y="68" font-size="12" fill="#92400e">Row boundaries erased into flat token bag:</text>
+          <rect x="34" y="88" width="115" height="32" rx="16" fill="#fff" stroke="#d97706"/><text x="91" y="109" text-anchor="middle" font-size="12" font-family="monospace">troponin</text>
+          <rect x="160" y="88" width="90" height="32" rx="16" fill="#fff" stroke="#d97706"/><text x="205" y="109" text-anchor="middle" font-size="12" font-family="monospace">high</text>
+          <rect x="262" y="88" width="110" height="32" rx="16" fill="#fff" stroke="#d97706"/><text x="317" y="109" text-anchor="middle" font-size="12" font-family="monospace">glucose</text>
+          <rect x="34" y="132" width="115" height="32" rx="16" fill="#fff" stroke="#d97706"/><text x="91" y="153" text-anchor="middle" font-size="12" font-family="monospace">normal</text>
+          <text x="34" y="196" font-size="12" font-weight="700" fill="#b45309">Identical vector to Alex &rarr; classifier cannot separate!</text>
+        ` : `
+          <rect x="34" y="60" width="370" height="62" rx="8" fill="#ffffff" stroke="#3b49df" stroke-width="1.5"/>
+          <text x="48" y="83" font-size="12" font-weight="700" fill="#3b49df">Visit V1 (Witness Row)</text>
+          <text x="48" y="106" font-size="12.5" font-family="monospace" fill="#171c26">test_type = <tspan font-weight="700" fill="#dc2626">troponin</tspan>  |  result = <tspan font-weight="700" fill="#dc2626">high</tspan></text>
+          <rect x="34" y="136" width="370" height="62" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="48" y="159" font-size="12" font-weight="700" fill="#64748b">Visit V2</text>
+          <text x="48" y="182" font-size="12.5" font-family="monospace" fill="#475569">test_type = glucose   |  result = normal</text>
+        `}
+
+        <!-- Alex -->
+        <rect x="458" y="14" width="405" height="202" rx="12" fill="${isBag ? '#fef5e7' : '#f8fafc'}" stroke="${isBag ? '#d97706' : '#94a3b8'}" stroke-width="1.5"/>
+        <text x="476" y="42" font-size="15" font-weight="800" fill="#171c26">Patient: ALEX (Target y = 0 &#10007;)</text>
+        ${isBag ? `
+          <text x="476" y="68" font-size="12" fill="#92400e">Row boundaries erased into flat token bag:</text>
+          <rect x="476" y="88" width="115" height="32" rx="16" fill="#fff" stroke="#d97706"/><text x="533" y="109" text-anchor="middle" font-size="12" font-family="monospace">troponin</text>
+          <rect x="602" y="88" width="90" height="32" rx="16" fill="#fff" stroke="#d97706"/><text x="647" y="109" text-anchor="middle" font-size="12" font-family="monospace">high</text>
+          <rect x="704" y="88" width="110" height="32" rx="16" fill="#fff" stroke="#d97706"/><text x="759" y="109" text-anchor="middle" font-size="12" font-family="monospace">glucose</text>
+          <rect x="476" y="132" width="115" height="32" rx="16" fill="#fff" stroke="#d97706"/><text x="533" y="153" text-anchor="middle" font-size="12" font-family="monospace">normal</text>
+          <text x="476" y="196" font-size="12" font-weight="700" fill="#b45309">Exact same bag &rarr; binding information lost!</text>
+        ` : `
+          <rect x="476" y="60" width="370" height="62" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="490" y="83" font-size="12" font-weight="700" fill="#64748b">Visit V3 (Distractor)</text>
+          <text x="490" y="106" font-size="12.5" font-family="monospace" fill="#475569">test_type = <tspan font-weight="700" fill="#dc2626">troponin</tspan>  |  result = normal</text>
+          <rect x="476" y="136" width="370" height="62" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="490" y="159" font-size="12" font-weight="700" fill="#64748b">Visit V4 (Distractor)</text>
+          <text x="490" y="182" font-size="12.5" font-family="monospace" fill="#475569">test_type = glucose   |  result = <tspan font-weight="700" fill="#dc2626">high</tspan></text>
+        `}
+      </svg>`;
+  } else {
+    const pulsing = step === 3;
+    const occluding = step === 4;
+    host.innerHTML = `
+      <svg viewBox="0 0 880 250" width="880" height="250">
+        <!-- Legend -->
+        <line x1="20" y1="18" x2="52" y2="18" stroke="#3b49df" stroke-width="3"/>
+        <text x="58" y="22" font-size="11.5" fill="#3b49df" font-weight="700">same_row edge</text>
+        <line x1="175" y1="18" x2="207" y2="18" stroke="#0d9488" stroke-width="2.5" stroke-dasharray="5,3"/>
+        <text x="213" y="22" font-size="11.5" fill="#0d9488" font-weight="700">fk_join edge</text>
+        ${occluding ? `<rect x="320" y="8" width="16" height="16" rx="4" fill="#fef0f0" stroke="#dc2626" stroke-width="2"/><text x="342" y="21" font-size="11.5" fill="#dc2626" font-weight="700">High occlusion drop (&Delta;logit = -4.3) &rarr; kept in Prolog!</text>` : ''}
+
+        <!-- SAM GRAPH -->
+        <rect x="16" y="34" width="410" height="206" rx="12" fill="#f8f9ff" stroke="#cbd5e1"/>
+        <text x="32" y="56" font-size="13.5" font-weight="800" fill="#171c26">SAM (y=1) ${pulsing ? '— Logit: +2.41' : occluding ? '— Occlusion Test' : ''}</text>
+
+        <!-- FK edges Sam -->
+        <line x1="120" y1="100" x2="220" y2="75" stroke="#0d9488" stroke-width="2" stroke-dasharray="5,3" class="${pulsing ? 'edge-pulse' : ''}"/>
+        <line x1="320" y1="100" x2="220" y2="75" stroke="#0d9488" stroke-width="2" stroke-dasharray="5,3" class="${pulsing ? 'edge-pulse' : ''}"/>
+        <line x1="120" y1="190" x2="220" y2="75" stroke="#0d9488" stroke-width="1.5" stroke-dasharray="5,3" opacity="0.45"/>
+        <line x1="320" y1="190" x2="220" y2="75" stroke="#0d9488" stroke-width="1.5" stroke-dasharray="5,3" opacity="0.45"/>
+
+        <!-- Same-row edges Sam -->
+        <line x1="165" y1="122" x2="275" y2="122" stroke="#3b49df" stroke-width="${pulsing || occluding ? 4 : 2.5}" class="${pulsing ? 'edge-pulse' : ''}"/>
+        <line x1="165" y1="195" x2="275" y2="195" stroke="#94a3b8" stroke-width="2"/>
+
+        <!-- Patient root Sam -->
+        <rect x="155" y="60" width="130" height="28" rx="14" fill="${pulsing ? '#0d9488' : '#171c26'}"/>
+        <text x="220" y="79" text-anchor="middle" font-size="11.5" font-weight="700" fill="#fff">MaxPool(SAM)</text>
+
+        <!-- V1 tokens Sam -->
+        <rect x="40" y="104" width="125" height="36" rx="8" fill="${occluding ? '#fef0f0' : pulsing ? '#eef0ff' : '#fff'}" stroke="${occluding ? '#dc2626' : '#3b49df'}" stroke-width="2"/>
+        <text x="102" y="121" text-anchor="middle" font-size="11.5" font-family="monospace" font-weight="700" fill="#171c26">troponin</text>
+        <text x="102" y="135" text-anchor="middle" font-size="10" fill="${occluding ? '#dc2626' : '#3b49df'}">${occluding ? 'MASK: &Delta;=-4.3!' : 'V1.test_type'}</text>
+
+        <rect x="275" y="104" width="125" height="36" rx="8" fill="${occluding ? '#fef0f0' : pulsing ? '#eef0ff' : '#fff'}" stroke="${occluding ? '#dc2626' : '#3b49df'}" stroke-width="2"/>
+        <text x="337" y="121" text-anchor="middle" font-size="11.5" font-family="monospace" font-weight="700" fill="#171c26">high</text>
+        <text x="337" y="135" text-anchor="middle" font-size="10" fill="${occluding ? '#dc2626' : '#3b49df'}">${occluding ? 'MASK: &Delta;=-4.1!' : 'V1.result'}</text>
+
+        <!-- V2 tokens Sam -->
+        <rect x="40" y="177" width="125" height="36" rx="8" fill="#fff" stroke="#cbd5e1"/>
+        <text x="102" y="194" text-anchor="middle" font-size="11.5" font-family="monospace" fill="#64748b">glucose</text>
+        <text x="102" y="208" text-anchor="middle" font-size="10" fill="#94a3b8">${occluding ? 'MASK: &Delta;=0.0' : 'V2.test_type'}</text>
+
+        <rect x="275" y="177" width="125" height="36" rx="8" fill="#fff" stroke="#cbd5e1"/>
+        <text x="337" y="194" text-anchor="middle" font-size="11.5" font-family="monospace" fill="#64748b">normal</text>
+        <text x="337" y="208" text-anchor="middle" font-size="10" fill="#94a3b8">${occluding ? 'MASK: &Delta;=0.0' : 'V2.result'}</text>
+
+        <!-- ALEX GRAPH -->
+        <rect x="454" y="34" width="410" height="206" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+        <text x="470" y="56" font-size="13.5" font-weight="800" fill="#171c26">ALEX (y=0) ${pulsing ? '— Logit: -2.08' : ''}</text>
+
+        <!-- No edge between troponin & high! -->
+        <line x1="603" y1="122" x2="713" y2="122" stroke="#94a3b8" stroke-width="2"/>
+        <line x1="603" y1="195" x2="713" y2="195" stroke="#94a3b8" stroke-width="2"/>
+        <line x1="560" y1="140" x2="755" y2="177" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3,4" opacity="0.55"/>
+        <text x="658" y="162" text-anchor="middle" font-size="10.5" font-weight="700" fill="#dc2626">NO same_row edge!</text>
+
+        <rect x="593" y="60" width="130" height="28" rx="14" fill="#64748b"/>
+        <text x="658" y="79" text-anchor="middle" font-size="11.5" font-weight="700" fill="#fff">MaxPool(ALEX)</text>
+
+        <rect x="478" y="104" width="125" height="36" rx="8" fill="#fff" stroke="#94a3b8"/>
+        <text x="540" y="121" text-anchor="middle" font-size="11.5" font-family="monospace" fill="#171c26">troponin</text>
+        <text x="540" y="135" text-anchor="middle" font-size="10" fill="#64748b">V3.test_type</text>
+
+        <rect x="713" y="104" width="125" height="36" rx="8" fill="#fff" stroke="#cbd5e1"/>
+        <text x="775" y="121" text-anchor="middle" font-size="11.5" font-family="monospace" fill="#64748b">normal</text>
+        <text x="775" y="135" text-anchor="middle" font-size="10" fill="#94a3b8">V3.result</text>
+
+        <rect x="478" y="177" width="125" height="36" rx="8" fill="#fff" stroke="#cbd5e1"/>
+        <text x="540" y="194" text-anchor="middle" font-size="11.5" font-family="monospace" fill="#64748b">glucose</text>
+        <text x="540" y="208" text-anchor="middle" font-size="10" fill="#94a3b8">V4.test_type</text>
+
+        <rect x="713" y="177" width="125" height="36" rx="8" fill="#fff" stroke="#94a3b8"/>
+        <text x="775" y="194" text-anchor="middle" font-size="11.5" font-family="monospace" fill="#171c26">high</text>
+        <text x="775" y="208" text-anchor="middle" font-size="10" fill="#64748b">V4.result</text>
+      </svg>`;
+  }
+}
+
+document.querySelectorAll("#sim-steps .step-dot").forEach(b => {
+  b.addEventListener("click", () => { stopPlay(); renderSim(+b.dataset.step); });
+});
+document.getElementById("sim-prev").addEventListener("click", () => { stopPlay(); renderSim((simStep + 4) % 5); });
+document.getElementById("sim-next").addEventListener("click", () => { stopPlay(); renderSim((simStep + 1) % 5); });
+function stopPlay() {
+  if (simTimer) { clearInterval(simTimer); simTimer = null; document.getElementById("sim-play").innerHTML = "&#9654; Play Animation"; }
+}
+document.getElementById("sim-play").addEventListener("click", () => {
+  if (simTimer) { stopPlay(); return; }
+  document.getElementById("sim-play").innerHTML = "&#9646;&#9646; Pause";
+  simTimer = setInterval(() => renderSim((simStep + 1) % 5), 2400);
+});
+renderSim(0);
+
+// ========================
+// 2. WRACC LAB
+// ========================
+function updateWracc() {
+  const p = parseFloat(document.getElementById("sl-p").value);
+  const cov = parseFloat(document.getElementById("sl-cov").value);
+  let prec = parseFloat(document.getElementById("sl-prec").value);
+  // Feasibility clamp: cov * prec <= p and cov * (1-prec) <= 1-p
+  const maxPrec = Math.min(1.0, p / cov);
+  const minPrec = Math.max(0.0, 1.0 - (1.0 - p) / cov);
+  const clamped = Math.min(maxPrec, Math.max(minPrec, prec));
+
+  document.getElementById("val-p").textContent = p.toFixed(2);
+  document.getElementById("val-cov").textContent = cov.toFixed(2);
+  document.getElementById("val-prec").textContent = clamped.toFixed(2) + (Math.abs(clamped - prec) > 0.005 ? " (feasible cap)" : "");
+
+  const w = cov * (clamped - p);
+  const ceil = p * (1 - p);
+  const tpr = (cov * clamped) / p;
+  const fpr = (cov * (1 - clamped)) / (1 - p);
+  const lift = clamped / p;
+
+  document.getElementById("out-wracc").textContent = (w >= 0 ? "+" : "") + w.toFixed(4);
+  document.getElementById("out-ceil").textContent = ceil.toFixed(4);
+  document.getElementById("out-lift").textContent = lift.toFixed(2) + "\u00d7";
+  document.getElementById("out-pct").textContent = (ceil > 0 ? (w / ceil * 100) : 0).toFixed(1) + "%";
+
+  const note = document.getElementById("wracc-note");
+  if (w / ceil > 0.88) {
+    note.innerHTML = "<strong>Near the classifier ceiling!</strong> On complex datasets like Tic-Tac-Toe or Mushroom, soft neural scores reach this corner (&ge;90% of ceiling), whereas a single short Prolog rule usually sits lower—which is why soft and hard-rule WRAcc must always be reported separately.";
+  } else if (w <= 0) {
+    note.innerHTML = "<strong>Non-positive WRAcc:</strong> Precision is at or below the base rate <code>p</code>, so this subgroup is no better than random selection.";
+  } else {
+    note.innerHTML = `<strong>Balanced subgroup:</strong> TPR = ${(tpr*100).toFixed(1)}%, FPR = ${(fpr*100).toFixed(1)}%. Notice <code>p(1-p)&middot;(TPR-FPR) = ${(ceil*(tpr-fpr)).toFixed(4)}</code> matches <code>p(S)(prec-p)</code> identically.`;
+  }
+
+  // Draw ROC-WRAcc SVG
+  const W = 380, H = 260, pad = 38, pw = W - 2*pad, ph = H - 2*pad;
+  const sx = x => pad + x * pw;
+  const sy = y => H - pad - y * ph;
+  let iso = "";
+  for (const frac of [0.25, 0.5, 0.75]) {
+    iso += `<line x1="${sx(0)}" y1="${sy(frac)}" x2="${sx(1-frac)}" y2="${sy(1)}" stroke="#cbd5e1" stroke-dasharray="3,3" stroke-width="1"/>`;
+    iso += `<text x="${sx(1-frac)-4}" y="${sy(1)+12}" text-anchor="end" font-size="9" fill="#94a3b8">${Math.round(frac*100)}%</text>`;
+  }
+  document.getElementById("wracc-svg").innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+      <rect x="${pad}" y="${pad}" width="${pw}" height="${ph}" fill="#fcfcfd" stroke="#cbd5e1"/>
+      ${iso}
+      <line x1="${sx(0)}" y1="${sy(0)}" x2="${sx(1)}" y2="${sy(1)}" stroke="#94a3b8" stroke-width="1.5"/>
+      <circle cx="${sx(0)}" cy="${sy(1)}" r="5" fill="#0d9488"/>
+      <text x="${sx(0)+8}" y="${sy(1)+4}" font-size="10.5" font-weight="700" fill="#0d9488">Ceiling p(1-p)=${ceil.toFixed(3)}</text>
+      <line x1="${sx(fpr)}" y1="${sy(fpr)}" x2="${sx(fpr)}" y2="${sy(tpr)}" stroke="#3b49df" stroke-width="2.5" stroke-dasharray="4,2"/>
+      <circle cx="${sx(fpr)}" cy="${sy(tpr)}" r="7" fill="#3b49df" stroke="#fff" stroke-width="2"/>
+      <text x="${Math.min(W-115, sx(fpr)+10)}" y="${Math.max(pad+14, sy(tpr)-6)}" font-size="11" font-weight="700" fill="#3b49df">S (${(fpr*100).toFixed(0)}%, ${(tpr*100).toFixed(0)}%)</text>
+      <text x="${W/2}" y="${H-8}" text-anchor="middle" font-size="11" fill="#556070">False Positive Rate (FPR)</text>
+      <text x="13" y="${H/2}" text-anchor="middle" font-size="11" fill="#556070" transform="rotate(-90 13 ${H/2})">True Positive Rate (TPR)</text>
+    </svg>`;
+}
+["sl-p", "sl-cov", "sl-prec"].forEach(id => document.getElementById(id).addEventListener("input", updateWracc));
+updateWracc();
+
+// ========================
+// 3. RESULTS TABS & CHARTS
+// ========================
+document.querySelectorAll("#res-tabs .tab").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#res-tabs .tab").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    document.querySelectorAll(".tab-pane").forEach(p => p.style.display = "none");
+    document.getElementById("pane-" + btn.dataset.tab).style.display = "block";
+  });
+});
+
+// Helper: Horizontal Bar Chart SVG
+function renderHBar(el, items, maxVal, colorFn, labelFn, tipFn) {
+  const rowH = 38, padL = 305, padR = 115, padT = 18, padB = 26;
+  const W = 920, H = padT + items.length * rowH + padB;
+  const bw = W - padL - padR;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`;
+  for (let t = 0; t <= 4; t++) {
+    const x = padL + (t / 4) * bw;
+    const v = (t / 4) * maxVal;
+    svg += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${H-padB}" stroke="#e2e6ef" stroke-dasharray="3,3"/>`;
+    svg += `<text x="${x}" y="${H-8}" text-anchor="middle" font-size="10.5" fill="#64748b">${v.toFixed(3)}</text>`;
+  }
+  items.forEach((it, i) => {
+    const y = padT + i * rowH + 6;
+    const val = Math.max(0, it.val);
+    const w = (val / maxVal) * bw;
+    const c = colorFn(it);
+    svg += `<text x="${padL-10}" y="${y+16}" text-anchor="end" font-size="12" font-weight="600" fill="#171c26">${it.label}</text>`;
+    svg += `<rect x="${padL}" y="${y}" width="${Math.max(2, w)}" height="24" rx="5" fill="${c}" opacity="0.9" class="hbar-rect" data-idx="${i}" style="cursor:pointer;"/>`;
+    if (it.sd && it.sd > 0) {
+      const x1 = padL + Math.max(0, (val - it.sd) / maxVal) * bw;
+      const x2 = padL + Math.min(maxVal, (val + it.sd) / maxVal) * bw;
+      svg += `<line x1="${x1}" y1="${y+12}" x2="${x2}" y2="${y+12}" stroke="#171c26" stroke-width="1.6"/>`;
+    }
+    svg += `<text x="${padL + w + 8}" y="${y+16}" font-size="11.5" font-family="monospace" font-weight="700" fill="#171c26">${labelFn(it)}</text>`;
+  });
+  svg += `</svg>`;
+  el.innerHTML = svg;
+  el.querySelectorAll(".hbar-rect").forEach(r => {
+    const it = items[+r.dataset.idx];
+    r.addEventListener("mousemove", e => showTip(e, tipFn(it)));
+    r.addEventListener("mouseleave", hideTip);
+  });
+}
+
+// Tab A: Parity
+let parityMode = "3way";
+function renderParity() {
+  const el = document.getElementById("chart-parity");
+  const cap = document.getElementById("parity-caption");
+  const typeColor = { Neurosymbolic: "#3b49df", Propositional: "#0d9488", "Symbolic ILP": "#d97706", Control: "#94a3b8", "Black-box": "#64748b" };
+  if (parityMode === "3way" || parityMode === "4way") {
+    const rows = (parityMode === "3way" ? DATA.parity_3way : DATA.parity_4way).map(r => ({ ...r, label: r.method, val: r.hard }));
+    cap.innerHTML = parityMode === "3way"
+      ? "<strong>3-Table Parity (Order <em>k</em>=3, Ceiling = 0.1875):</strong> Bounded-order Cross2&rarr;DSSD collapses to 0.0000 (Proposition 4.1). RelSQ-GNN solves <strong>30/30 seeds</strong> from 45 atomic tokens—dramatically outperforming the dense Transformer (4/10)—while exact-order Cross3&rarr;DSSD also solves 10/10."
+      : "<strong>4-Table Parity (Order <em>k</em>=4, C=0, Ceiling = 0.1875):</strong> Cross3&rarr;DSSD, TreeLiker, and controls all score 0.0000. RelSQ-GNN solves 8/10 seeds from just 26 atomic tokens; however, order-matched <strong>Cross4&rarr;DSSD</strong> enumerates 1,997 features and solves 10/10 in 0.32s.";
+    renderHBar(
+      el, rows, 0.20,
+      it => typeColor[it.type] || "#3b49df",
+      it => `${it.hard.toFixed(4)} (${it.solved})`,
+      it => `<strong>${it.method}</strong><br>Category: ${it.type}<br>Hard Rule WRAcc: <b>${it.hard.toFixed(4)}</b><br>Soft Score: ${it.soft.toFixed(4)}<br>Solved: ${it.solved}`
+    );
+  } else {
+    cap.innerHTML = "<strong>Wide-Row Dilution (3-Table Parity, C = 2 &rarr; 24 distractor columns/table):</strong> Both RelSQ-GNN and capped Cross3&rarr;DSSD succeed at C=2 (0.1637) and <strong>both collapse</strong> by C&ge;8—revealing wide-row dilution as the core open bottleneck for neural relational rule extraction.";
+    const W = 820, H = 260, padL = 62, padR = 30, padT = 26, padB = 40;
+    const pw = W - padL - padR, ph = H - padT - padB;
+    const pts = DATA.wide_row;
+    const sx = i => padL + (i / (pts.length - 1)) * pw;
+    const sy = v => padT + ph - ((Math.max(-0.04, v) + 0.04) / 0.24) * ph;
+    const pathOf = fn => pts.map((p, i) => `${i===0?'M':'L'}${sx(i)},${sy(fn(p))}`).join(" ");
+    let svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`;
+    for (const v of [0, 0.05, 0.10, 0.15, 0.20]) {
+      svg += `<line x1="${padL}" y1="${sy(v)}" x2="${W-padR}" y2="${sy(v)}" stroke="#e2e6ef" stroke-dasharray="3,3"/>`;
+      svg += `<text x="${padL-8}" y="${sy(v)+4}" text-anchor="end" font-size="10.5" fill="#64748b">${v.toFixed(2)}</text>`;
+    }
+    svg += `<path d="${pathOf(p=>p.relsq_gnn.wracc)}" fill="none" stroke="#3b49df" stroke-width="3"/>`;
+    svg += `<path d="${pathOf(p=>p.cross3_dssd.wracc)}" fill="none" stroke="#0d9488" stroke-width="3" stroke-dasharray="6,4"/>`;
+    pts.forEach((p, i) => {
+      svg += `<text x="${sx(i)}" y="${H-14}" text-anchor="middle" font-size="11.5" font-weight="700" fill="#171c26">C = ${p.C}</text>`;
+      svg += `<circle cx="${sx(i)}" cy="${sy(p.relsq_gnn.wracc)}" r="6" fill="#3b49df" class="dil-pt" data-i="${i}" data-m="gnn" style="cursor:pointer;"/>`;
+      svg += `<circle cx="${sx(i)}" cy="${sy(p.cross3_dssd.wracc)}" r="6" fill="#0d9488" class="dil-pt" data-i="${i}" data-m="c3" style="cursor:pointer;"/>`;
+    });
+    svg += `<rect x="${W-260}" y="12" width="12" height="12" rx="3" fill="#3b49df"/><text x="${W-242}" y="22" font-size="11.5" font-weight="700" fill="#171c26">RelSQ-GNN Hard</text>`;
+    svg += `<rect x="${W-135}" y="12" width="12" height="12" rx="3" fill="#0d9488"/><text x="${W-117}" y="22" font-size="11.5" font-weight="700" fill="#171c26">Cross3 &rarr; DSSD</text>`;
+    svg += `</svg>`;
+    el.innerHTML = svg;
+    el.querySelectorAll(".dil-pt").forEach(c => {
+      const p = pts[+c.dataset.i], m = c.dataset.m;
+      c.addEventListener("mousemove", e => showTip(e, m === "gnn"
+        ? `<strong>RelSQ-GNN at C=${p.C}</strong><br>Hard WRAcc: ${p.relsq_gnn.wracc}<br>Time: ${p.relsq_gnn.time_sec}s | RSS: ${p.relsq_gnn.peak_rss_mb} MB`
+        : `<strong>Cross3&rarr;DSSD at C=${p.C}</strong><br>Hard WRAcc: ${p.cross3_dssd.wracc}<br>Feats: ${p.cross3_dssd.n_features.toLocaleString()} | Time: ${p.cross3_dssd.time_sec}s`
+      ));
+      c.addEventListener("mouseleave", hideTip);
+    });
+  }
+}
+document.querySelectorAll("[data-parity]").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("[data-parity]").forEach(x => x.classList.remove("active"));
+  b.classList.add("active");
+  parityMode = b.dataset.parity;
+  renderParity();
+}));
+renderParity();
+
+// Tab B: 30-seed ablation
+renderHBar(
+  document.getElementById("chart-ablation"),
+  DATA.ablation_30.map(r => ({ ...r, val: r.hard_mean, sd: r.hard_sd })),
+  0.22,
+  it => it.key.includes("occ") ? "#3b49df" : "#d97706",
+  it => `${it.hard_mean.toFixed(4)} (${it.solved}/30)`,
+  it => `<strong>${it.label}</strong><br>Hard WRAcc: <b>${it.hard_mean.toFixed(4)} &plusmn; ${it.hard_sd.toFixed(4)}</b><br>Soft WRAcc: ${it.soft_mean.toFixed(4)}<br>Fidelity: ${(it.fidelity*100).toFixed(1)}%<br>Exact seeds solved: <b>${it.solved}/30</b>`
+);
+
+// Tab C: Real 11 Benchmarks
+let realCat = "All";
+let selectedRealId = "mutag_188";
+function renderReal() {
+  const rows = realCat === "All" ? DATA.real_11 : DATA.real_11.filter(r => r.category === realCat);
+  if (!rows.find(r => r.id === selectedRealId) && rows.length) selectedRealId = rows[0].id;
+
+  // Grouped SVG bar chart: RelSQ-GNN Hard vs Univariate Control vs Best Classical
+  const W = 860, H = 250, padL = 50, padR = 20, padT = 26, padB = 58;
+  const pw = W - padL - padR, ph = H - padT - padB;
+  const maxV = 0.26;
+  const sy = v => padT + ph - (Math.max(0, v) / maxV) * ph;
+  const gw = pw / rows.length;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`;
+  for (const v of [0, 0.05, 0.10, 0.15, 0.20, 0.25]) {
+    svg += `<line x1="${padL}" y1="${sy(v)}" x2="${W-padR}" y2="${sy(v)}" stroke="#e2e6ef" stroke-dasharray="3,3"/>`;
+    svg += `<text x="${padL-6}" y="${sy(v)+4}" text-anchor="end" font-size="10" fill="#64748b">${v.toFixed(2)}</text>`;
+  }
+  rows.forEach((r, i) => {
+    const cx = padL + i * gw + gw * 0.15;
+    const bw = Math.min(18, gw * 0.22);
+    const bestClassic = Math.max(r.dssd_top1 || 0, r.relaggs || 0, r.ssdpp_abs || 0);
+    const bars = [
+      { v: r.relsq_gnn_hard, c: "#3b49df", n: "RelSQ-GNN Hard" },
+      { v: r.univariate, c: "#94a3b8", n: "Univariate Control" },
+      { v: bestClassic, c: "#0d9488", n: "Best Classical Rule" }
+    ];
+    bars.forEach((b, j) => {
+      const y = sy(b.v);
+      svg += `<rect x="${cx + j*(bw+2)}" y="${y}" width="${bw}" height="${Math.max(1, sy(0)-y)}" rx="3" fill="${b.c}" class="real-bar" data-id="${r.id}" data-n="${b.n}" data-v="${b.v}" style="cursor:pointer;"/>`;
+    });
+    svg += `<text x="${padL + i*gw + gw/2}" y="${H-34}" text-anchor="middle" font-size="10" font-weight="600" fill="#171c26" transform="rotate(-16 ${padL + i*gw + gw/2} ${H-34})">${r.title}</text>`;
+  });
+  svg += `<rect x="${padL}" y="6" width="11" height="11" rx="2" fill="#3b49df"/><text x="${padL+16}" y="15" font-size="11" font-weight="700" fill="#171c26">RelSQ-GNN Hard</text>`;
+  svg += `<rect x="${padL+140}" y="6" width="11" height="11" rx="2" fill="#94a3b8"/><text x="${padL+156}" y="15" font-size="11" font-weight="700" fill="#171c26">Univariate Control</text>`;
+  svg += `<rect x="${padL+290}" y="6" width="11" height="11" rx="2" fill="#0d9488"/><text x="${padL+306}" y="15" font-size="11" font-weight="700" fill="#171c26">Best Classical Rule (DSSD / RELAGGS / SSD++)</text>`;
+  svg += `</svg>`;
+  document.getElementById("chart-real").innerHTML = svg;
+  document.querySelectorAll(".real-bar").forEach(b => {
+    b.addEventListener("mousemove", e => showTip(e, `<strong>${b.dataset.id}</strong><br>${b.dataset.n}: <b>${(+b.dataset.v).toFixed(4)}</b>`));
+    b.addEventListener("mouseleave", hideTip);
+    b.addEventListener("click", () => { selectedRealId = b.dataset.id; renderReal(); });
+  });
+
+  // Table
+  const tb = document.querySelector("#real-table tbody");
+  tb.innerHTML = rows.map(r => {
+    const fmt = v => v === null || v === undefined ? "&mdash;" : v.toFixed(4);
+    return `<tr class="clickable ${r.id === selectedRealId ? 'selected' : ''}" data-id="${r.id}">
+      <td><strong>${r.title}</strong> <span style="color:var(--muted);font-size:0.78rem;">(N=${r.n.toLocaleString()})</span></td>
+      <td><span class="badge badge-gray">${r.category}</span></td>
+      <td class="num" style="color:var(--accent);font-weight:700;">${fmt(r.relsq_gnn_hard)}</td>
+      <td class="num">${fmt(r.relsq_gnn_soft)}</td>
+      <td class="num">${(r.fidelity*100).toFixed(1)}%</td>
+      <td class="num">${fmt(r.univariate)}</td>
+      <td class="num">${fmt(r.dssd_top1)}</td>
+      <td class="num" style="color:var(--teal);font-weight:700;">${fmt(r.relaggs)}</td>
+      <td class="num">${fmt(r.ssdpp_abs)}</td>
+    </tr>`;
+  }).join("");
+  tb.querySelectorAll("tr").forEach(tr => tr.addEventListener("click", () => { selectedRealId = tr.dataset.id; renderReal(); }));
+
+  // Inspector box
+  const sel = rows.find(r => r.id === selectedRealId);
+  if (sel) {
+    const gap = (sel.relsq_gnn_soft - sel.relsq_gnn_hard).toFixed(4);
+    document.getElementById("real-inspector").innerHTML = `
+      <div style="background:var(--surface-2); padding:16px 18px; border-radius:10px; border:1px solid var(--border);">
+        <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; align-items:center;">
+          <strong>Fold-0 Extracted Prolog Rule &mdash; ${sel.title}</strong>
+          <span class="badge badge-indigo">Soft&ndash;Hard Gap: ${gap} | Fidelity: ${(sel.fidelity*100).toFixed(1)}%</span>
+        </div>
+        <div class="prolog-box" style="margin-top:10px;">${sel.prolog || "% (Validation pruning abstained: no positive generalization gain)"}</div>
+      </div>`;
+  }
+}
+document.querySelectorAll("[data-cat]").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("[data-cat]").forEach(x => x.classList.remove("active"));
+  b.classList.add("active");
+  realCat = b.dataset.cat;
+  renderReal();
+}));
+renderReal();
+
+// Tab D: Scaling
+let sAxis = "distractors", sMetric = "time";
+function renderScaling() {
+  const pts = DATA.scaling[sAxis];
+  const note = document.getElementById("scaling-note");
+  const W = 820, H = 270, padL = 68, padR = 30, padT = 28, padB = 42;
+  const pw = W - padL - padR, ph = H - padT - padB;
+  const sx = i => padL + (i / (pts.length - 1)) * pw;
+
+  let series = [];
+  if (sMetric === "time") {
+    note.textContent = "Wall-clock training + extraction runtime (seconds). Notice how sparse RelSQ-GNN cuts dense Transformer cost by >2x at M=32 rows/entity, while classical Cross2->DSSD and RELAGGS stay under 1 second.";
+    series = [
+      { key: "relsq_tf_t", name: "RelSQ-Transformer", c: "#d97706" },
+      { key: "relsq_gnn_t", name: "RelSQ-GNN", c: "#3b49df" },
+      { key: "rgcn_t", name: "PyG R-GCN (BB)", c: "#8b5cf6" },
+      { key: "dssd_n2_t", name: "Cross2 -> DSSD", c: "#0d9488" },
+    ];
+  } else if (sMetric === "rss") {
+    note.textContent = "True OS peak resident set size (RSS in MB, capturing both Python objects and PyTorch C++ tensors).";
+    series = [
+      { key: "relsq_tf_mb", name: "RelSQ-Transformer", c: "#d97706" },
+      { key: "relsq_gnn_mb", name: "RelSQ-GNN", c: "#3b49df" },
+      { key: "rgcn_mb", name: "PyG R-GCN (BB)", c: "#8b5cf6" },
+      { key: "dssd_n2_mb", name: "Cross2 -> DSSD", c: "#0d9488" },
+    ];
+  } else {
+    note.textContent = "Compound feature explosion in Wordification (Cross-3 reaches 201,983 features at C=24 distractors vs. 10,793 for Cross-2).";
+    series = [
+      { key: "word_n3_feat", name: "Wordification n=3 Features", c: "#dc2626" },
+      { key: "dssd_n2_feat", name: "Wordification n=2 Features", c: "#0d9488" },
+    ];
+  }
+  const maxV = Math.max(1, ...series.flatMap(s => pts.map(p => p[s.key] || 0))) * 1.1;
+  const sy = v => padT + ph - ((v || 0) / maxV) * ph;
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`;
+  for (let t = 0; t <= 4; t++) {
+    const v = (t / 4) * maxV;
+    svg += `<line x1="${padL}" y1="${sy(v)}" x2="${W-padR}" y2="${sy(v)}" stroke="#e2e6ef" stroke-dasharray="3,3"/>`;
+    svg += `<text x="${padL-8}" y="${sy(v)+4}" text-anchor="end" font-size="10" fill="#64748b">${v >= 1000 ? (v/1000).toFixed(0)+'k' : v.toFixed(1)}</text>`;
+  }
+  series.forEach((s, si) => {
+    const d = pts.map((p, i) => `${i===0?'M':'L'}${sx(i)},${sy(p[s.key])}`).join(" ");
+    svg += `<path d="${d}" fill="none" stroke="${s.c}" stroke-width="2.8"/>`;
+    pts.forEach((p, i) => {
+      svg += `<circle cx="${sx(i)}" cy="${sy(p[s.key])}" r="5" fill="${s.c}" class="sc-pt" data-n="${s.name}" data-p="${p.param}" data-v="${p[s.key]}" style="cursor:pointer;"/>`;
+    });
+    svg += `<rect x="${padL + si*165}" y="6" width="11" height="11" rx="2" fill="${s.c}"/><text x="${padL + si*165 + 16}" y="15" font-size="11" font-weight="700" fill="#171c26">${s.name}</text>`;
+  });
+  pts.forEach((p, i) => {
+    svg += `<text x="${sx(i)}" y="${H-14}" text-anchor="middle" font-size="11" font-weight="700" fill="#171c26">${p.param.toLocaleString()}</text>`;
+  });
+  svg += `</svg>`;
+  document.getElementById("chart-scaling").innerHTML = svg;
+  document.querySelectorAll(".sc-pt").forEach(c => {
+    c.addEventListener("mousemove", e => showTip(e, `<strong>${c.dataset.n}</strong><br>Axis value: ${c.dataset.p}<br>Metric: <b>${(+c.dataset.v).toLocaleString()}</b>`));
+    c.addEventListener("mouseleave", hideTip);
+  });
+}
+document.querySelectorAll("[data-saxis]").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("[data-saxis]").forEach(x => x.classList.remove("active"));
+  b.classList.add("active"); sAxis = b.dataset.saxis; renderScaling();
+}));
+document.querySelectorAll("[data-smetric]").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("[data-smetric]").forEach(x => x.classList.remove("active"));
+  b.classList.add("active"); sMetric = b.dataset.smetric; renderScaling();
+}));
+renderScaling();
+
+// ========================
+// 4. TUTORIAL TABS & COPY
+// ========================
+document.querySelectorAll("#tut-tabs .tab").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("#tut-tabs .tab").forEach(x => x.classList.remove("active"));
+  b.classList.add("active");
+  document.querySelectorAll(".tut-pane").forEach(p => p.style.display = "none");
+  document.getElementById("tut-" + b.dataset.tut).style.display = "block";
+}));
+document.querySelectorAll(".copy-btn").forEach(b => b.addEventListener("click", () => {
+  const txt = document.getElementById(b.dataset.copy).textContent;
+  navigator.clipboard.writeText(txt).then(() => { b.textContent = "Copied!"; setTimeout(() => b.textContent = "Copy", 1400); });
+}));
+
+// ========================
+// 5. DECISION WIZARD
+// ========================
+const wState = { hops: "1", width: "narrow", goal: "rules" };
+function updateWizard() {
+  const out = document.getElementById("wizard-result");
+  if (wState.goal === "bio") {
+    out.innerHTML = `<strong>Recommendation: Use <a href="https://samwalrus.github.io/gocam-sd/" target="_blank" rel="noopener">gocam-sd</a> (Flat-GO SEGS + Within-Pathway GO-CAM Causal Refinement)</strong><br>
+    On human gene expression + GO-CAMs, pure symbolic calibrated pipelines with design-respecting sample/donor-label permutation run in seconds and avoid neural overfitting on sparse ontology annotations.`;
+  } else if (wState.hops === "1") {
+    out.innerHTML = `<strong>Recommendation: SSD++ (Bayesian MDL Rule Lists) or pysubgroup DSSD</strong><br>
+    On single-table data (Breast Cancer, Tic-Tac-Toe, Mushroom), classical rule learners run 50&ndash;300&times; faster and match or beat neural rule extraction—especially for disjunctive rule sets.`;
+  } else if (wState.hops === "2" && wState.goal === "rules") {
+    out.innerHTML = `<strong>Recommendation: RELAGGS + Cross-2 &rarr; DSSD (with Validation Pruning)</strong><br>
+    Across standard 2&ndash;3 table benchmarks (Mutagenesis, Carcinogenesis, IMDb, F1), RELAGGS and Cross-2&rarr;DSSD achieve the highest hard-rule test WRAcc in under 1 second. Always include a Univariate Extractor control when testing neural models!`;
+  } else if (wState.hops === "3" && wState.width === "narrow") {
+    out.innerHTML = `<strong>Recommendation: RelSQ-GNN (Mean/Sum + MaxPool + Occlusion) or Order-Matched Cross-<em>k</em> &rarr; DSSD</strong><br>
+    In compact multi-hop co-reference chains (<em>C</em> &le; 4), RelSQ-GNN reliably recovers exact 3&ndash;4 table Prolog rules from atomic tokens alone (30/30 seeds at <em>k</em>=3, 8/10 at <em>k</em>=4). If exact join order <em>k</em> is known and features stay under ~50k, Cross-<em>k</em>&rarr;DSSD is still faster.`;
+  } else {
+    out.innerHTML = `<strong>Open Research Frontier: Wide-Row Dilution (<em>C</em> &ge; 8)</strong><br>
+    At high table width on deep parity chains, both capped Cross-<em>k</em> propositionalization and token-level GNNs/Transformers degrade. Try <code>--encoder row_gnn</code> with feature pre-screening or explore sparse attention / schema-guided pruning as an active research problem.`;
+  }
+}
+document.querySelectorAll(".wizard-ans").forEach(grp => {
+  const q = grp.dataset.q;
+  grp.querySelectorAll(".pill").forEach(b => b.addEventListener("click", () => {
+    grp.querySelectorAll(".pill").forEach(x => x.classList.remove("active"));
+    b.classList.add("active");
+    wState[q] = b.dataset.val;
+    updateWizard();
+  }));
+});
+updateWizard();
+</script>
+</body>
+</html>
