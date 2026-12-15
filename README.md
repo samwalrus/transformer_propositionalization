@@ -25,7 +25,7 @@ Key components implemented and audited in this repository:
 ## Installation
 
 ```bash
-git clone https://github.com/samneaves/transformer_propositionalization.git
+git clone https://github.com/samwalrus/transformer_propositionalization.git
 cd transformer_propositionalization
 
 python3 -m venv .venv
