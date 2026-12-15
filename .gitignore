@@ -58,7 +58,6 @@ paper/*.lot
 paper/*.fls
 paper/*.fdb_latexmk
 paper/*.synctex.gz
-paper/main.pdf
 paper/conference_paper.pdf
 gocam_sd/paper/*.aux
 gocam_sd/paper/*.bbl
@@ -68,5 +67,4 @@ gocam_sd/paper/*.out
 gocam_sd/paper/*.fls
 gocam_sd/paper/*.fdb_latexmk
 gocam_sd/paper/*.synctex.gz
-gocam_sd/paper/gocam_sd_paper.pdf
 gocam_sd/paper/figures/*.png
