@@ -1,0 +1,42 @@
+{
+  "feature_costs": {},
+  "foreign_keys": [
+    {
+      "child_col": "patient_id",
+      "child_table": "lab_visits",
+      "parent_col": "patient_id",
+      "parent_table": "patients",
+      "relation_name": "has_visit"
+    }
+  ],
+  "ground_truth": {
+    "description": "exists V: lab_visits(X, V) ^ test_type(V, troponin) ^ result_level(V, high)"
+  },
+  "name": "toy_clinical_coref",
+  "nuisance_columns": [],
+  "subgroup_column": null,
+  "tables": {
+    "lab_visits": {
+      "cost_column": null,
+      "feature_columns": [
+        "test_type",
+        "result_level",
+        "ward"
+      ],
+      "name": "lab_visits",
+      "primary_key": "visit_id"
+    },
+    "patients": {
+      "cost_column": null,
+      "feature_columns": [
+        "age_group"
+      ],
+      "name": "patients",
+      "primary_key": "patient_id"
+    }
+  },
+  "target_column": "adverse_event",
+  "target_table": "patients",
+  "task_type": "classification",
+  "treatment_column": null
+}
