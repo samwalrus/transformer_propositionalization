@@ -1,9 +1,13 @@
 # RelSQ: Relational Subgroup Discovery via Schema-Masked Transformers & GNNs over Atomic Witems
 
+**[Interactive Website & Tutorial](https://samwalrus.github.io/transformer_propositionalization/)** &middot; **[Paper (PDF)](paper/main.pdf)** &middot; **[Bioinformatics Spin-Out (`gocam-sd`)](https://samwalrus.github.io/gocam-sd/)**
+
 **Author:** Samuel R. Neaves (Cardiff University — ORCID [0000-0002-4064-3794](https://orcid.org/0000-0002-4064-3794))
 
+> **Interactive Companion:** Explore the live binding-problem animation, WRAcc ceiling lab, interactive benchmark charts, and Prolog rule inspector at **[samwalrus.github.io/transformer_propositionalization](https://samwalrus.github.io/transformer_propositionalization/)**.
+>
 > **Looking for the standalone Bioinformatics / GO-CAM project?**  
-> The functional-genomics spin-out (**7-table human GO-CAM relational subgroup discovery, Within-Pathway Causal Refinement, GSEA, Flat-GO SEGS, STRING v12.0 `INTERACT`, and deterministic Logical English**) has been packaged as its own lightweight, zero-PyTorch repository: **`gocam-sd`** (also mirrored under `gocam_sd/` here).
+> The functional-genomics spin-out (**7-table human GO-CAM relational subgroup discovery, Within-Pathway Causal Refinement, GSEA, Flat-GO SEGS, STRING v12.0 `INTERACT`, and deterministic Logical English**) has its own lightweight, zero-PyTorch repository ([`samwalrus/gocam-sd`](https://github.com/samwalrus/gocam-sd)) and interactive site ([`samwalrus.github.io/gocam-sd`](https://samwalrus.github.io/gocam-sd/)) (also mirrored under `gocam_sd/` here).
 
 ---
 
